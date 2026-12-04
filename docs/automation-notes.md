@@ -27,6 +27,19 @@
 | 16 | ML API (7) | `vagrant provision soc` (ml_api 역할: `ml/` 복사 → `docker compose build`로 모델 학습 → `up -d` → `/health` 대기) → `verify-ml.sh` (9/9) | 이미지를 처음 빌드할 때 PyPI에서 패키지를 받는다(약 1~2분, 인터넷 필요). 오프라인 묶음에는 `range/ml-api:1.0.0` 이미지를 넣는다. 상세: [07-ml-api.md](07-ml-api.md) |
 | 17 | SOAR 연동 (8) | `vagrant provision soc` (soar 역할: `shuffle-soar.py import`로 워크플로+웹훅 생성 → 매니저 conf에 Shuffle `<integration>` 추가 → 바뀌면 매니저 **force-recreate**). 공격 후 `soar-approve.sh yes`로 승인 → Rocky에서 `check-block.sh`, Kali에서 `reach-test.sh` | Shuffle이 켜져 있어야 함. Wazuh 경보(레벨 10: 리눅스 5712/5720/5763/5551, Windows **60204**) → Shuffle → ML 보고서 → 사람 승인 → Active Response. 승인 후 경보 에이전트 OS로 **리눅스=firewalld-drop / Windows=netsh** 자동 분기(둘 다 매니저 기본 명령). 분기 조건과 Windows 경보 IP(`data.win.eventdata.ipAddress`) 주의점은 TS-027 참고. 시나리오 A(Rocky SSH)·B(Windows SMB) 양쪽 검증 완료. 워크플로를 바꿀 때는 `WF_VERSION`을 올리면 `import`가 웹훅 ID를 유지한 채 갱신한다. 승인은 사람만 한다(사용자 결정). 상세: [08-soar.md](08-soar.md) |
 
+### 원클릭 E2E 검증 결과 (2026-12-04, standard, 이 노트북)
+
+`setup.ps1` 한 번으로 레인지가 올라오고 검증까지 통과하는지 시나리오별로 확인했다.
+
+| 시나리오 | 명령 | SOC 멱등 | verify-wazuh | verify-shuffle | verify-agents | 결과 |
+|---|---|---|---|---|---|---|
+| A (Rocky SSH) | `setup.ps1 -Scenario A` | ok=64 changed=0 | 8/8 | 13/13 | 7/7 (full) | exit 0, 6.3분 |
+| B (Windows SMB) | `setup.ps1 -Scenario B` | ok=64 changed=0 | 8/8 | 13/13 | 5/5 (ready) | exit 0, 4.6분 |
+
+- 사전 점검이 반대 시나리오 타깃을 자동 halt(동시 실행은 SOC+Kali+타깃 1대). SOC는 `--provision` 재실행에도 `changed=0`(재현성).
+- `verify-agents`는 시나리오 타깃을 `ready` 모드로 확인한다(원클릭은 공격을 돌리지 않으므로 연결·건강성만). 경위는 TS-028.
+- 화면: `10-01`(A)·`10-02`(B).
+
 ## B. 학생 노트북마다 달라지는 값 (자동 감지 또는 입력 필요)
 
 | 값 | 이 노트북 | 감지 방법 / 대응 |
@@ -234,6 +247,15 @@
 - **해결(IP):** ML API(`score`)와 워크플로가 `data.srcip`와 `data.win.eventdata.ipAddress`를 둘 다 받아 쓰도록 했다(`effective_ip = srcip or winip`, 인덱서 질의도 두 필드 should). `features.py`의 사용자 추출도 `data.win.eventdata.targetUserName`을 읽는다.
 - **검증:** 에이전트 002(Windows) → block_win(netsh, error 0), 에이전트 001(Rocky) → block_linux(firewalld-drop). 반대쪽 노드는 각각 SKIPPED. 워크플로 정의를 바꾸면 `WF_VERSION`을 올려 `import`가 웹훅 ID 유지한 채 갱신한다.
 - **참고:** `netsh`·`firewalld-drop` 둘 다 매니저 기본 `ossec.conf`에 이미 있는 명령이라 매니저 설정 변경이 필요 없다. netsh.exe AR 바이너리는 Windows 에이전트에 기본 포함된다.
+
+### TS-028 원클릭 검증이 시나리오와 무관하게 range-rocky만 확인함
+- **발견:** `setup.ps1 -Scenario B` 원클릭 E2E에서 `verify-agents.sh`만 FAIL(`range-rocky registered and Active`). 나머지(verify-wazuh 8/8, verify-shuffle 13/13, win 기동·에이전트, ping)는 모두 통과.
+- **원인:** `verify-agents.sh`는 `[agent]` 인자를 받는데 `setup.ps1`이 인자 없이 호출해 **항상 range-rocky**를 확인했다. 시나리오 B는 사전 점검에서 rocky를 halt하므로 rocky는 Disconnected, 실제 타깃 range-win(002)은 Active였다. 즉 레인지는 정상이고 검증 범위가 틀렸다.
+- **더 근본적인 문제:** `verify-agents.sh`의 공격 탐지 검사(SSH 공격 감지 등)가 시나리오 A에서 통과한 것은 앞서 수동으로 돌린 공격의 **잔존 데이터** 때문이었다. `setup.ps1`은 공격을 돌리지 않으므로, 공격 이력이 없는 학생 노트북에서는 이 검사가 실패할 수 있었다.
+- **해결:**
+  - `setup.ps1` step 5가 시나리오 타깃 에이전트(`range-rocky`/`range-win`)를 `verify-agents.sh`에 넘긴다.
+  - `verify-agents.sh`에 `ready` 모드 추가 — 연결·건강성만 확인(등록 비밀번호·authd·Active·버전 일치·인덱서로 경보 유입), 공격 의존 검사는 SKIP. 원클릭은 `ready`를 쓰고, 공격 포함 전체 검증(stage-15 수동)은 기존 `full` 모드 그대로.
+- **검증:** 수정 후 시나리오 A·B 원클릭 E2E 모두 exit 0. B: verify-agents 5/5(range-win Active, 공격 검사 SKIP). 화면 `10-01`(A)·`10-02`(B).
 
 ---
 

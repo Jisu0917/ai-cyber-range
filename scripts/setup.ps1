@@ -64,17 +64,19 @@ try {
     }
 
     Invoke-Timed '5. 검증' {
+        # 타깃 에이전트는 시나리오에 따라 다르다 (A=range-rocky, B=range-win).
+        # verify-agents 는 ready 모드로 돈다: 원클릭은 공격을 돌리지 않으므로 연결·건강성만 본다.
+        $agent = "range-$target"
         $checks = @(
-            @{ vm = 'soc'; cmd = 'sudo bash /vagrant/scripts/guest/verify-wazuh.sh' },
-            @{ vm = 'soc'; cmd = 'sudo bash /vagrant/scripts/guest/verify-shuffle.sh' },
-            @{ vm = 'soc'; cmd = 'sudo bash /vagrant/scripts/guest/verify-agents.sh' }
+            @{ script = '/vagrant/scripts/guest/verify-wazuh.sh';   cmd = 'sudo bash /vagrant/scripts/guest/verify-wazuh.sh' },
+            @{ script = '/vagrant/scripts/guest/verify-shuffle.sh'; cmd = 'sudo bash /vagrant/scripts/guest/verify-shuffle.sh' },
+            @{ script = '/vagrant/scripts/guest/verify-agents.sh';  cmd = "sudo bash /vagrant/scripts/guest/verify-agents.sh $agent $net.20 ready" }
         )
         $fail = 0
         foreach ($c in $checks) {
-            $script = ($c.cmd -split ' ')[-1]
-            if (-not (Test-Path (Join-Path $env:RANGE_ROOT ($script -replace '^/vagrant/', '')))) { Write-Warn2 "$script 없음 → 건너뜀"; continue }
-            & vagrant ssh $c.vm -c $c.cmd 2>&1 | ForEach-Object { $l = "$_"; Write-Host "  $l"; Add-Content $script:RangeLog $l }
-            if ($LASTEXITCODE -eq 0) { Write-Ok $script } else { Write-Fail $script; $fail++ }
+            if (-not (Test-Path (Join-Path $env:RANGE_ROOT ($c.script -replace '^/vagrant/', '')))) { Write-Warn2 "$($c.script) 없음 → 건너뜀"; continue }
+            & vagrant ssh soc -c $c.cmd 2>&1 | ForEach-Object { $l = "$_"; Write-Host "  $l"; Add-Content $script:RangeLog $l }
+            if ($LASTEXITCODE -eq 0) { Write-Ok $c.script } else { Write-Fail $c.script; $fail++ }
         }
         # 실습망 통신: Kali → SOC, Kali → 타깃 (TS-002: 원격 명령에 큰따옴표 금지)
         $tip = if ($target -eq 'rocky') { "$net.31" } else { "$net.40" }

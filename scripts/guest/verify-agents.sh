@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Checks after stage 5d (Wazuh agents). Prints PASS/FAIL; never prints passwords.
-# Usage: vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/verify-agents.sh [agent] [attacker_ip]'
-#   default agent range-rocky, attacker 192.168.3.20 (Kali). Run the SSH attack from Kali first.
+# Usage: vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/verify-agents.sh [agent] [attacker_ip] [mode]'
+#   agent   : range-rocky (default) or range-win (scenario B)
+#   mode    : full (default) = also require SSH attack data (run the attack from Kali first);
+#             ready          = connectivity/health only (enrollment, Active, version, alerts flow).
+#                              setup.ps1 uses 'ready' because the one-click run performs no attack.
 AGENT="${1:-range-rocky}"
 ATTACKER="${2:-192.168.3.20}"
+MODE="${3:-full}"
 M=wazuh-wazuh.manager-1
 I=wazuh-wazuh.indexer-1
 ADMIN_PW="$(cat /vagrant/soc/secrets/wazuh_admin_password).Aa9"
@@ -44,8 +48,12 @@ check "authd.pass present in the manager"      'mx test -s /var/ossec/etc/authd.
 check "$AGENT registered and Active"           'mx /var/ossec/bin/agent_control -l | grep -F "Name: $AGENT," | grep -q "Active"'
 check "agent version = manager version"        '[ -n "$AGT_V" ] && [ "$MGR_V" = "$AGT_V" ]'
 check "alerts from $AGENT reach the indexer"    '[ "${IDX_AGENT:-0}" -gt 0 ]'
-check "SSH attack from $ATTACKER detected"     '[ "${ALERTS:-0}" -gt 0 ]'
-check "attack alerts searchable in indexer"    '[ "${IDX_SSH:-0}" -gt 0 ]'
+if [ "$MODE" = "full" ]; then
+  check "SSH attack from $ATTACKER detected"     '[ "${ALERTS:-0}" -gt 0 ]'
+  check "attack alerts searchable in indexer"    '[ "${IDX_SSH:-0}" -gt 0 ]'
+else
+  echo "SKIP  attack-detection checks (mode=ready: one-click runs no attack)"
+fi
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
