@@ -65,6 +65,23 @@
 - 그래서 에이전트 MSI는 호스트에서 받는다: `_cache\downloads\wazuh-agent-4.14.11-1.msi`, Authenticode 서명 Valid.
 - 받은 MSI는 Vagrant file 프로비저너로 VM에 복사한다.
 
+## 4b. 시나리오 B 공격·탐지 검증 (Kali → Windows)
+
+단계별 화면: `screenshots/09-01` ~ `09-03`
+
+| 항목 | 결과 |
+|---|---|
+| 에이전트 OS | `range-win` os.platform = **windows** (SOAR의 netsh 분기 조건) |
+| 공격 | Kali(192.168.3.20)에서 `.40` Administrator에 SMB 로그인 반복 실패 (`attack-smb-bruteforce.sh`, nxc) |
+| 탐지 | Windows 4625 다수 → 규칙 **60122**(개별 실패, level 5), **60204**(Multiple Windows Logon Failures, **level 10**) |
+| SOAR 연동 | 60204가 메인 세션의 SOAR integration rule_id에 포함됨 → 승인→차단 흐름 대상 |
+
+### TS-B01 Windows 로그온 실패 경보에 `srcip`가 없음 (차단 대상 IP 누락)
+- **증상:** 규칙 60204/60122 경보에 `data.srcip` 필드가 없다. 공격자 IP(192.168.3.20)는 `data.win.eventdata.ipAddress`에만 있다 (`workstationName=RANGE-KALI`).
+- **영향:** Wazuh 표준 Active Response(netsh, firewalld-drop)는 경보의 `srcip`로 차단 대상을 정한다. Windows 경보에는 이 필드가 없어서, netsh에 차단할 IP가 전달되지 않을 수 있다. (리눅스 공격은 경보에 srcip가 있어 firewalld-drop이 정상 동작했다.)
+- **해결 방향(메인 세션 담당):** SOAR 워크플로가 Windows 분기일 때 `win.eventdata.ipAddress`를 꺼내 AR 호출에 명시적으로 넘기거나, Windows 로그온 실패 경보에서 그 값을 `srcip`로 복사하는 규칙을 추가한다.
+- **상태:** 이 처리가 반영되기 전까지 시나리오 B의 netsh 차단 E2E는 보류. 승인(soar-approve.sh)과 AR은 아직 실행하지 않았다.
+
 ## 5. 메인 Vagrantfile에 추가할 "win" 머신 (메인 세션 담당)
 
 ```ruby
