@@ -1,0 +1,39 @@
+# Box smoke test for range/win2008r2 (kept out of the main vagrant/Vagrantfile).
+#   cd packer\win2008r2\test; vagrant up; vagrant destroy -f
+# Mirrors the "win" machine planned for the main Vagrantfile.
+LAB_NET = ENV.fetch("RANGE_LAB_NET", "192.168.3")
+SOC_IP  = "#{LAB_NET}.10"
+ENROLL  = File.expand_path("../../../soc/secrets/wazuh_enroll_password", __dir__)
+MSI     = File.expand_path("../../../../_cache/downloads/wazuh-agent-4.14.11-1.msi", __dir__)
+
+Vagrant.configure("2") do |config|
+  config.vm.define "wintest" do |w|
+    w.vm.box           = "range/win2008r2"
+    w.vm.guest         = :windows
+    w.vm.communicator  = "winrm"
+    w.winrm.username   = "vagrant"
+    w.winrm.password   = "vagrant"
+    w.winrm.transport  = :plaintext
+    w.winrm.basic_auth_only = true
+    w.vm.boot_timeout  = 600
+    w.vm.synced_folder ".", "/vagrant", disabled: true
+    w.vm.network "private_network", ip: "#{LAB_NET}.40", netmask: "255.255.255.0"
+    w.vm.provider "vmware_desktop" do |v|
+      v.gui = false
+      v.linked_clone = false
+      v.vmx["displayName"] = "range-wintest"
+      v.vmx["memsize"] = "2048"
+      v.vmx["numvcpus"] = "2"
+      v.vmx["isolation.tools.hgfs.disable"] = "TRUE"
+    end
+    # vagrant-vmware cannot set a static IP on a Windows secondary NIC -> do it ourselves (TS-W02)
+    w.vm.provision "lab-ip", type: "shell", path: "../../../scripts/guest/set-lab-ip-windows.ps1",
+      env: { "LAB_IP" => "#{LAB_NET}.40" }
+    if File.exist?(ENROLL) && File.exist?(MSI)
+      w.vm.provision "file", source: MSI, destination: "C:\\Windows\\Temp\\wazuh-agent.msi"
+      w.vm.provision "shell", path: "../../../scripts/guest/install-wazuh-agent.ps1",
+        env: { "WAZUH_MANAGER" => SOC_IP, "WAZUH_REGISTRATION_PASSWORD" => File.read(ENROLL).strip,
+               "WAZUH_AGENT_VERSION" => "4.14.11", "WAZUH_AGENT_NAME" => "range-wintest" }
+    end
+  end
+end
