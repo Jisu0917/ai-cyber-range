@@ -62,6 +62,6 @@ vagrant box add kalilinux/rolling  --box-version 2026.2.0    --provider vmware_d
 | bento/rockylinux-8 | 1.1분 | 1.54 GB |
 | kalilinux/rolling | 8.8분 (다운로드 4.5분 + 압축 해제·체크섬 4분) | 14.92 GB |
 
-단계별 화면: [screenshots/README.md](screenshots/README.md)의 `02-01` ~ `02-05`
+단계별 화면: `docs/screenshots/`(로컬에만 보관, 저장소 제외)의 `02-01` ~ `02-05`
 
 남은 검증 항목(VMware 17.0.0 호환성, D:에 VM이 만들어지는지)은 [03-first-vm.md](03-first-vm.md)에서 확인했다.

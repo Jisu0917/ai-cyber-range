@@ -22,7 +22,7 @@
 
 ## 3. 오류: `vmrun start` → "The operation was canceled"
 
-단계별 화면: `screenshots/03-03-rocky-up-fail.png`, `03-04-cause-hw-version.png`, `03-05-fix-vagrantfile.png`
+단계별 화면(로컬 `docs/screenshots/`, 저장소 제외): `03-03-rocky-up-fail.png`, `03-04-cause-hw-version.png`, `03-05-fix-vagrantfile.png`
 
 - **증상:** 클론은 D:에 정상적으로 만들어졌다. 그런데 `Starting the VMware VM...` 단계에서 실패했다. vmware.log 파일도 생기지 않았다. 즉 VM 프로세스가 아예 시작되지 않았다.
 - **원인:** bento box의 `.vmx`에 `virtualhw.version = "21"`이 들어 있다. 21은 Workstation 17.5 이상용 하드웨어 버전이다. 설치된 **Workstation 17.0.0은 20까지만 지원한다.** Kali box는 버전 8이라 영향이 없다.
@@ -31,7 +31,7 @@
 
 ## 4. 재시도 결과: 성공
 
-단계별 화면: `screenshots/03-06-rocky-up-success.png`, `03-07-rocky-guest-check.png`, `03-08-rocky-host-check.png`
+단계별 화면(로컬 `docs/screenshots/`, 저장소 제외): `03-06-rocky-up-success.png`, `03-07-rocky-guest-check.png`, `03-08-rocky-host-check.png`
 
 | 검증 항목 | 결과 |
 |---|---|

@@ -1,6 +1,6 @@
 # 04. 시나리오 A VM 3대 동시 실행 (2026-12-04)
 
-단계별 화면: [screenshots/README.md](screenshots/README.md)의 `04-01` ~ `04-11`
+단계별 화면: `docs/screenshots/`(로컬에만 보관, 저장소 제외)의 `04-01` ~ `04-11`
 
 ## 1. 실행 전 메모리 확보
 

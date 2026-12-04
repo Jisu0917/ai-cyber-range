@@ -1,6 +1,6 @@
 # 05. SOC 프로비저닝 기록 (5a, 5b, 5c 완료, TS-020 조치)
 
-설계: [05-soc-design.md](05-soc-design.md) (디스크 A안 승인) / 단계별 화면: [screenshots/README.md](screenshots/README.md)의 `05-01` ~ `05-23`
+설계: [05-soc-design.md](05-soc-design.md) (디스크 A안 승인) / 단계별 화면: `docs/screenshots/`(로컬에만 보관, 저장소 제외)의 `05-01` ~ `05-23`
 
 ## 실행 방법 (재현)
 

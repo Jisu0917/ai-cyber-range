@@ -1,6 +1,6 @@
 # 06. lite / standard 프로필
 
-설계와 근거: [automation-notes.md](automation-notes.md)의 섹션 E / 단계별 화면: [screenshots/README.md](screenshots/README.md)의 `06-01` ~ `06-06`
+설계와 근거: [automation-notes.md](automation-notes.md)의 섹션 E / 단계별 화면: `docs/screenshots/`(로컬에만 보관, 저장소 제외)의 `06-01` ~ `06-06`
 
 ## 사용 방법
 
