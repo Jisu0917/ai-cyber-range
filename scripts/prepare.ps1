@@ -100,6 +100,7 @@ try {
         }
         # Windows 타깃용 Wazuh 에이전트 MSI (2008 R2 는 TLS 1.2 가 없어 VM 안에서 못 받는다 - 07 문서)
         $msi = Join-Path $lab '_cache\downloads\wazuh-agent-4.14.11-1.msi'
+        New-Item -ItemType Directory -Force (Split-Path $msi) | Out-Null
         if (-not (Test-Path $msi)) {
             $ProgressPreference = 'SilentlyContinue'
             Invoke-WebRequest 'https://packages.wazuh.com/4.x/windows/wazuh-agent-4.14.11-1.msi' -OutFile $msi -UseBasicParsing
