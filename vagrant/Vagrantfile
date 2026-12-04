@@ -1,0 +1,93 @@
+# -*- mode: ruby -*-
+# AI Cyber Range - Scenario A (Linux targets)
+#
+# Always load the environment first (VAGRANT_HOME on E:, VM clones on D:):
+#   . ..\scripts\env.ps1
+# Nothing starts automatically. Bring up only what a scenario needs, e.g.:
+#   vagrant up soc kali rocky
+#
+# Network
+#   adapter 1: VMware NAT (vmnet8)          - required by Vagrant for ssh/provisioning
+#   adapter 2: VMware host-only vmnet1      - lab network 192.168.3.0/24, attacks stay here
+#   vmnet1 DHCP pool is .128-.254, so lab VMs use static addresses below .128.
+
+Vagrant.require_version ">= 2.4.0"
+require "etc"
+
+LAB_NET = ENV.fetch("RANGE_LAB_NET", "192.168.3")
+
+# Profile (docs/automation-notes.md section E):
+#   standard - 24 GB+ host RAM (default)
+#   lite     - 16 GB host RAM: smaller VMs, smaller container heaps (ansible/vars/profile-lite.yml)
+# Overrides: RANGE_SOC_MEM (MB), RANGE_SOC_CPUS, RANGE_SHUFFLE=on|off.
+PROFILE = ENV.fetch("RANGE_PROFILE", "standard").downcase
+PROFILES = {
+  #               SOC MB  Kali MB  target MB
+  "standard" => { soc: 9216, kali: 2048, target: 1536 },
+  "lite"     => { soc: 6144, kali: 1536, target: 1024 },
+}
+abort "RANGE_PROFILE must be one of: #{PROFILES.keys.join(', ')} (got '#{PROFILE}')" unless PROFILES.key?(PROFILE)
+P = PROFILES[PROFILE]
+
+SOC_MEM  = Integer(ENV.fetch("RANGE_SOC_MEM", P[:soc].to_s))
+# 4 vCPU needs a host with 8+ threads; on a 4-thread CPU give the SOC 2.
+SOC_CPUS = Integer(ENV.fetch("RANGE_SOC_CPUS", (Etc.nprocessors >= 8 ? 4 : 2).to_s))
+SHUFFLE  = ENV["RANGE_SHUFFLE"]&.downcase   # nil = profile default (on)
+
+# Workstation 17.0.0 supports virtual hardware version <= 20.
+# bento boxes ship with version 21 (WS 17.5+), so vmrun start fails ("operation was canceled").
+# hw: nil keeps the box's own version (Kali box is 8).
+WS_MAX_HW = "20"
+
+MACHINES = {
+  "soc"    => { box: "bento/ubuntu-22.04", version: "202510.26.0", ip: "#{LAB_NET}.10", mem: SOC_MEM,    cpus: SOC_CPUS, hw: WS_MAX_HW },
+  "kali"   => { box: "kalilinux/rolling",  version: "2026.2.0",    ip: "#{LAB_NET}.20", mem: P[:kali],   cpus: 2,        hw: nil },
+  "ubuntu" => { box: "bento/ubuntu-22.04", version: "202510.26.0", ip: "#{LAB_NET}.30", mem: P[:target], cpus: 1,        hw: WS_MAX_HW },
+  "rocky"  => { box: "bento/rockylinux-8", version: "202510.26.0", ip: "#{LAB_NET}.31", mem: P[:target], cpus: 1,        hw: WS_MAX_HW },
+}
+
+# One line per vagrant command so the profile in use is always visible (and in logs).
+$stderr.puts "[range] profile=#{PROFILE} soc=#{SOC_MEM}MB/#{SOC_CPUS}vCPU kali=#{P[:kali]}MB target=#{P[:target]}MB shuffle=#{SHUFFLE || 'default'}"
+
+Vagrant.configure("2") do |config|
+  config.vm.box_check_update = false
+  # Share the whole repo (ansible/, soc/, ml/) for ansible_local later.
+  config.vm.synced_folder "..", "/vagrant"
+
+  MACHINES.each do |name, m|
+    config.vm.define name, autostart: false do |node|
+      node.vm.box         = m[:box]
+      node.vm.box_version = m[:version]
+      node.vm.hostname    = "range-#{name}"
+      node.vm.network "private_network", ip: m[:ip], netmask: "255.255.255.0"
+
+      node.vm.provider "vmware_desktop" do |v|
+        v.gui          = false
+        # Full clone: the box lives on the slow USB HDD (E:); a linked clone would
+        # keep reading its base disk from there. Full clone puts the whole disk on D:.
+        v.linked_clone = false
+        v.vmx["displayName"] = "range-#{name}"
+        v.vmx["memsize"]     = m[:mem].to_s
+        v.vmx["numvcpus"]    = m[:cpus].to_s
+        v.vmx["virtualHW.version"] = m[:hw] if m[:hw]
+      end
+
+      if name == "soc"
+        # Ansible runs inside the VM (nothing installed on the Windows host).
+        # ansible-core 2.17.x is the last line that supports Python 3.10 (Ubuntu 22.04).
+        node.vm.provision "ansible_local" do |a|
+          a.provisioning_path = "/vagrant/ansible"
+          a.playbook          = "soc.yml"
+          a.install_mode      = "pip_args_only"
+          a.pip_install_cmd   = "sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip"
+          a.pip_args          = "ansible-core==2.17.14"
+          a.compatibility_mode = "2.0"
+          # lab_ip follows RANGE_LAB_NET on each laptop; range_profile selects ansible/vars/profile-*.yml
+          ev = { lab_ip: m[:ip], range_profile: PROFILE }
+          ev[:shuffle_enabled] = (SHUFFLE == "on") unless SHUFFLE.nil?
+          a.extra_vars = ev
+        end
+      end
+    end
+  end
+end

@@ -1,0 +1,33 @@
+---
+- name: Read current timezone
+  ansible.builtin.command: timedatectl show -p Timezone --value
+  register: tz_now
+  changed_when: false
+
+- name: Set timezone
+  ansible.builtin.command: timedatectl set-timezone {{ range_timezone }}
+  when: tz_now.stdout != range_timezone
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ range_base_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable chrony (time sync, needed for log correlation)
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true
+
+- name: Kernel settings for OpenSearch
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/90-range.conf
+    mode: "0644"
+    content: |
+      # managed by ansible (ai-cyber-range)
+      {% for k, v in range_sysctl.items() %}
+      {{ k }} = {{ v }}
+      {% endfor %}
+  notify: Apply sysctl

@@ -1,0 +1,10 @@
+---
+# Profile "lite" (16 GB host RAM, SOC VM 6 GB). Selected by RANGE_PROFILE=lite in the Vagrantfile.
+# Measured at standard (5c, idle): Wazuh indexer 1.44 GiB, manager 0.45, dashboard 0.17,
+# Shuffle OpenSearch 1.56 GiB, rest 0.22 -> about 3.95 GiB. Lite trims the two JVM heaps.
+wazuh_indexer_heap: 768m
+wazuh_mem_indexer: 1536m
+wazuh_mem_manager: 768m
+wazuh_mem_dashboard: 768m
+shuffle_opensearch_heap: 512m
+shuffle_mem_opensearch: 1280m

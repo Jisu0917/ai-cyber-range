@@ -1,0 +1,138 @@
+---
+# Shuffle SOAR {{ shuffle_version }} on Docker. Toggle with shuffle_enabled.
+
+- name: Stop Shuffle when disabled
+  ansible.builtin.command: docker compose down
+  args:
+    chdir: "{{ shuffle_dir }}"
+    removes: "{{ shuffle_dir }}/docker-compose.yml"
+  when: not shuffle_enabled
+
+- name: Shuffle enabled
+  when: shuffle_enabled
+  block:
+    - name: Deploy directory
+      ansible.builtin.file:
+        path: "{{ shuffle_dir }}"
+        state: directory
+        mode: "0750"
+
+    - name: App and file directories
+      ansible.builtin.file:
+        path: "{{ shuffle_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [shuffle-apps, shuffle-files]
+
+    # OpenSearch runs as uid 1000 inside the container. No 'mode': OpenSearch adjusts the
+    # directory mode on first start, and fighting it made the 2nd run report changed (TS-018).
+    - name: OpenSearch data directory (uid 1000)
+      ansible.builtin.file:
+        path: "{{ shuffle_dir }}/shuffle-database"
+        state: directory
+        owner: "1000"
+        group: "1000"
+
+    # Only letters/digits from the generator plus a fixed suffix: '$' and quotes break .env/compose.
+    - name: Generate secrets (once)
+      ansible.builtin.set_fact:
+        shuffle_admin_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/shuffle_admin_password chars=ascii_letters,digits length=20') }}.Aa9"
+        shuffle_opensearch_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/shuffle_opensearch_password chars=ascii_letters,digits length=20') }}.Aa9"
+        shuffle_api_key: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/shuffle_api_key chars=hexdigits length=32') | lower }}"
+        shuffle_encryption_modifier: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/shuffle_encryption_modifier chars=ascii_letters,digits length=32') }}"
+      no_log: true
+
+    - name: Render .env
+      ansible.builtin.template:
+        src: /vagrant/soc/shuffle/env.j2
+        dest: "{{ shuffle_dir }}/.env"
+        mode: "0600"
+      no_log: true
+
+    - name: Render docker-compose.yml
+      ansible.builtin.template:
+        src: /vagrant/soc/shuffle/docker-compose.yml.j2
+        dest: "{{ shuffle_dir }}/docker-compose.yml"
+        mode: "0600"
+      no_log: true
+
+    # 'docker compose up' pulls only missing images (default pull_policy: missing), so no
+    # explicit 'compose pull' here: it would query the registries on every run (TS-019).
+    - name: Check the pinned worker image (orborus starts workers on demand)
+      ansible.builtin.command: docker image inspect ghcr.io/shuffle/shuffle-worker:{{ shuffle_version }}
+      register: worker_img
+      changed_when: false
+      failed_when: false
+
+    - name: Pull the worker image if missing
+      ansible.builtin.command: docker pull --quiet ghcr.io/shuffle/shuffle-worker:{{ shuffle_version }}
+      when: worker_img.rc != 0
+
+    - name: Start Shuffle
+      ansible.builtin.command: docker compose up -d
+      args:
+        chdir: "{{ shuffle_dir }}"
+      register: up
+      changed_when: up.stderr is search('Started|Recreated|Created')
+
+    # TS-020: leftovers from orborus' default pipeline (Tenzir) on hosts provisioned before
+    # SHUFFLE_SKIP_PIPELINES was set. No-op (changed=0) when they are absent.
+    # 'docker rm -f' exits 0 even for a missing container, so look it up first.
+    - name: Remove leftover Tenzir container
+      ansible.builtin.shell: |
+        id=$(docker ps -aq --filter name=^tenzir-node$)
+        if [ -n "$id" ]; then docker rm -f "$id" >/dev/null && echo removed; fi
+      register: tz_rm
+      changed_when: "'removed' in tz_rm.stdout"
+
+    - name: Remove leftover Tenzir image
+      ansible.builtin.command: docker image rm tenzir/tenzir:main
+      register: tz_img
+      changed_when: tz_img.rc == 0
+      failed_when: false
+
+    - name: Wait for the frontend
+      ansible.builtin.uri:
+        url: "https://{{ lab_ip }}:3443/"
+        validate_certs: false
+        status_code: [200]
+      register: fe
+      until: fe.status == 200
+      retries: 60
+      delay: 10
+
+    - name: Wait for the backend API
+      ansible.builtin.uri:
+        url: "http://{{ lab_ip }}:5001/api/v1/_ah/health"
+        status_code: [200]
+      register: be
+      until: be.status == 200
+      retries: 60
+      delay: 10
+
+    # The backend reports healthy ~30-60 s BEFORE it creates the default admin user (TS-016).
+    # Wait on the users index instead of polling /login (login polling trips the rate limit, HTTP 429).
+    - name: Wait until the default admin user exists
+      ansible.builtin.shell: |
+        set -o pipefail
+        docker compose exec -T opensearch curl -sk -u 'admin:{{ shuffle_opensearch_password }}' \
+          'https://localhost:9200/users/_count' | jq -r '.count // 0'
+      args:
+        chdir: "{{ shuffle_dir }}"
+        executable: /bin/bash
+      register: users_count
+      until: (users_count.stdout | int) >= 1
+      retries: 40
+      delay: 10
+      changed_when: false
+      no_log: true
+    - name: "Write human-readable access info (host path: ai-cyber-range/soc/secrets/ACCESS-shuffle.txt)"
+      ansible.builtin.copy:
+        dest: "{{ range_secrets_dir }}/ACCESS-shuffle.txt"
+        content: |
+          Shuffle UI      : https://{{ lab_ip }}:3443
+            user          : admin
+            password      : {{ shuffle_admin_password }}
+          Shuffle API key : {{ shuffle_api_key }}
+          Webhook base    : http://{{ lab_ip }}:5001/api/v1/hooks/<webhook_id>
+      no_log: true

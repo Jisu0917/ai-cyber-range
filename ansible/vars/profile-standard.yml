@@ -1,0 +1,9 @@
+---
+# Profile "standard" (24 GB+ host RAM, SOC VM 9 GB). Selected by RANGE_PROFILE in the Vagrantfile.
+# Same values as the role defaults; listed here so both profiles can be compared side by side.
+wazuh_indexer_heap: 1g
+wazuh_mem_indexer: 2g
+wazuh_mem_manager: 1g
+wazuh_mem_dashboard: 1g
+shuffle_opensearch_heap: 1g
+shuffle_mem_opensearch: 2g      # TS-017

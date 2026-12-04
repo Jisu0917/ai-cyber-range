@@ -1,0 +1,19 @@
+.vagrant/
+*.box
+*.iso
+*.vmdk
+packer_cache/
+output-*/
+**/secrets/
+.env
+__pycache__/
+*.pyc
+
+# Evidence screenshots stay local (user decision 2026-12-04)
+docs/screenshots/
+
+# Defense in depth: never commit keys, certificates or logs
+*.pem
+*.key
+*.crt
+*.log

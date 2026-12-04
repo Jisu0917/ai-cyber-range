@@ -1,0 +1,31 @@
+---
+range_timezone: Asia/Seoul
+
+# lab_ip comes from the Vagrantfile (extra_vars), so it follows each laptop's vmnet1 subnet.
+range_src_dir: /opt/range/src
+range_secrets_dir: /vagrant/soc/secrets     # = <repo>\soc\secrets on the host, git-ignored
+wazuh_dir: /opt/range/wazuh
+shuffle_dir: /opt/range/shuffle
+
+# OpenSearch (Wazuh indexer, Shuffle) requirement; swappiness keeps the JVM heaps out of swap.
+range_sysctl:
+  vm.max_map_count: 262144
+  vm.swappiness: 1
+
+range_base_packages:
+  - chrony
+  - curl
+  - ca-certificates
+  - gnupg
+  - jq
+  - openssl
+  - lvm2
+
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+docker_users:
+  - vagrant

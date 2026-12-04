@@ -1,0 +1,25 @@
+---
+# Design option A: grow the root LV into the free space of its volume group.
+# (bento Ubuntu allocates only half of the VG to the root LV.)
+- name: Find the device behind /
+  ansible.builtin.command: findmnt -n -o SOURCE /
+  register: root_src
+  changed_when: false
+
+- name: Read VG name and free extents of the root LV
+  ansible.builtin.command: lvs --noheadings -o vg_name {{ root_src.stdout }}
+  register: root_vg
+  changed_when: false
+  failed_when: false
+
+- name: Free extents in the VG
+  ansible.builtin.command: vgs --noheadings -o vg_free_count {{ root_vg.stdout | trim }}
+  register: vg_free
+  changed_when: false
+  when: root_vg.rc == 0
+
+- name: Extend root LV and filesystem into all free space
+  ansible.builtin.command: lvextend -r -l +100%FREE {{ root_src.stdout }}
+  when:
+    - root_vg.rc == 0
+    - (vg_free.stdout | trim | int) > 0

@@ -1,0 +1,10 @@
+---
+shuffle_enabled: true          # RANGE_SHUFFLE=off on the host turns it off (extra var)
+shuffle_version: "2.3.0"
+# shuffle-security has no version tags; pinned to the digest of :latest on 2026-12-04
+shuffle_security_digest: "sha256:809fe8228850e81a5adc3d707804df58e9e9a98e82fc08fe3f6d23cc7c8549f7"
+shuffle_opensearch_version: "3.2.0"
+shuffle_opensearch_heap: 1g    # upstream default 3g
+shuffle_mem_opensearch: 2g      # 1536m hit 99.8% (heap 1g + off-heap), TS-017
+shuffle_mem_backend: 512m
+shuffle_mem_small: 256m

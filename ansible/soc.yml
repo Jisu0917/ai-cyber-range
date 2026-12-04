@@ -1,0 +1,21 @@
+---
+# SOC VM provisioning. Run by Vagrant ansible_local inside the SOC VM:
+#   vagrant up soc --provision      (or: vagrant provision soc)
+# Profile: RANGE_PROFILE=standard|lite on the host -> extra var range_profile -> vars/profile-*.yml
+# Only ansible.builtin modules are used (no external collections) for reproducibility.
+- name: SOC - base, disk, docker, wazuh, shuffle
+  hosts: all
+  become: true
+  vars_files:
+    - vars/soc.yml
+    - "vars/profile-{{ range_profile | default('standard') }}.yml"
+  pre_tasks:
+    - name: Profile in use
+      ansible.builtin.debug:
+        msg: "profile={{ range_profile | default('standard') }} indexer_heap={{ wazuh_indexer_heap }} shuffle_enabled={{ shuffle_enabled | default(true) }} shuffle_os_heap={{ shuffle_opensearch_heap }}"
+  roles:
+    - base
+    - disk
+    - docker
+    - wazuh
+    - shuffle

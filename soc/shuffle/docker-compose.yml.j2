@@ -1,0 +1,136 @@
+# Managed by ansible (ai-cyber-range). Based on Shuffle v{{ shuffle_version }} docker-compose.yml
+# Changes from upstream:
+#   - images pinned: backend/frontend/orborus/worker = {{ shuffle_version }}, shuffle-security = digest (no version tag)
+#   - published ports bound to the lab IP ({{ lab_ip }}) only
+#   - opensearch: port 9200 NOT published (Wazuh indexer also uses 9200), heap 3g -> {{ shuffle_opensearch_heap }}
+#   - mem_limit per service, DB bind path absolute
+#   - optional services (dashboards, memcached, cadvisor, socket-proxy) left out, as upstream has them commented
+services:
+  shuffle-security:
+    image: ghcr.io/shuffle/shuffle-security@{{ shuffle_security_digest }}
+    container_name: shuffle-security
+    hostname: shuffle-security
+    mem_limit: {{ shuffle_mem_small }}
+    ports:
+      - "{{ lab_ip }}:3002:80"
+      - "{{ lab_ip }}:3444:443"
+    networks:
+      - shuffle
+    environment:
+      - BACKEND_HOSTNAME=shuffle-backend
+      - SHUFFLE_CORE_URL=
+      - SHUFFLE_SECURITY_URL=
+      - SHUFFLE_API_URL=
+    restart: unless-stopped
+    depends_on:
+      - backend
+
+  frontend:
+    image: ghcr.io/shuffle/shuffle-frontend:{{ shuffle_version }}
+    container_name: shuffle-frontend
+    hostname: shuffle-frontend
+    mem_limit: {{ shuffle_mem_small }}
+    ports:
+      - "{{ lab_ip }}:3001:80"
+      - "{{ lab_ip }}:3443:443"
+    networks:
+      - shuffle
+    environment:
+      - BACKEND_HOSTNAME=shuffle-backend
+    restart: unless-stopped
+    depends_on:
+      - backend
+
+  backend:
+    image: ghcr.io/shuffle/shuffle-backend:{{ shuffle_version }}
+    container_name: shuffle-backend
+    hostname: shuffle-backend
+    mem_limit: {{ shuffle_mem_backend }}
+    ports:
+      - "{{ lab_ip }}:5001:5001"     # webhooks from Wazuh (integration stage)
+    networks:
+      - shuffle
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - {{ shuffle_dir }}/shuffle-apps:/shuffle-apps:z
+      - {{ shuffle_dir }}/shuffle-files:/shuffle-files:z
+    env_file: .env
+    environment:
+      - SHUFFLE_APP_HOTLOAD_FOLDER=/shuffle-apps
+      - SHUFFLE_FILE_LOCATION=/shuffle-files
+    restart: unless-stopped
+
+  orborus:
+    image: ghcr.io/shuffle/shuffle-orborus:{{ shuffle_version }}
+    container_name: shuffle-orborus
+    hostname: shuffle-orborus
+    mem_limit: {{ shuffle_mem_small }}
+    networks:
+      - shuffle
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - SHUFFLE_APP_SDK_TIMEOUT=300
+      - ENVIRONMENT_NAME=Shuffle
+      - ORG_ID=Shuffle
+      - BASE_URL=http://shuffle-backend:5001
+      - DOCKER_API_VERSION=1.44
+      - HTTP_PROXY=
+      - HTTPS_PROXY=
+      - SHUFFLE_PASS_WORKER_PROXY=TRUE
+      - SHUFFLE_PASS_APP_PROXY=TRUE
+      - SHUFFLE_STATS_DISABLED=true
+      - SHUFFLE_LOGS_DISABLED=true
+      - SHUFFLE_SWARM_CONFIG=run
+      - CLEANUP=false
+      - SHUFFLE_WORKER_IMAGE=ghcr.io/shuffle/shuffle-worker:{{ shuffle_version }}
+      # TS-020: without these, orborus enables "pipelines" by default: it pulls the unpinned
+      # tenzir/tenzir:main image (1.9 GB), auto-downloads Sigma rules and restarts a failing
+      # tenzir-node container every few seconds. The range does not use Shuffle pipelines.
+      - SHUFFLE_SKIP_PIPELINES=true
+      - SHUFFLE_PIPELINE_ENABLED=false
+    env_file: .env
+    restart: unless-stopped
+    security_opt:
+      - seccomp:unconfined
+
+  opensearch:
+    image: opensearchproject/opensearch:{{ shuffle_opensearch_version }}
+    hostname: shuffle-opensearch
+    container_name: shuffle-opensearch
+    mem_limit: {{ shuffle_mem_opensearch }}
+    environment:
+      - "OPENSEARCH_JAVA_OPTS=-Xms{{ shuffle_opensearch_heap }} -Xmx{{ shuffle_opensearch_heap }}"
+      - bootstrap.memory_lock=true
+      - DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI=true
+      - cluster.initial_master_nodes=shuffle-opensearch
+      - cluster.routing.allocation.disk.threshold_enabled=false
+      - cluster.name=shuffle-cluster
+      - node.name=shuffle-opensearch
+      - node.store.allow_mmap=false
+      - discovery.seed_hosts=shuffle-opensearch
+      - OPENSEARCH_INITIAL_ADMIN_PASSWORD={{ shuffle_opensearch_password }}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - shuffle-database:/usr/share/opensearch/data:z
+    networks:
+      - shuffle
+    restart: unless-stopped
+
+volumes:
+  shuffle-database:
+    driver: local
+    driver_opts:
+      type: none
+      device: {{ shuffle_dir }}/shuffle-database
+      o: bind
+
+networks:
+  shuffle:
+    driver: bridge

@@ -1,0 +1,7 @@
+---
+wazuh_version: "4.14.11"
+wazuh_indexer_heap: 1g
+# container memory caps (SOC RAM budget)
+wazuh_mem_indexer: 2g
+wazuh_mem_manager: 1g
+wazuh_mem_dashboard: 1g

@@ -1,0 +1,172 @@
+---
+# Wazuh single-node on Docker (wazuh-docker {{ wazuh_version }}).
+# Flow: download upstream -> copy config once -> generate secrets/hashes once -> certs once
+#       -> render our compose + wazuh.yml -> docker compose up -> wait for dashboard.
+
+- name: Source and deploy directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop:
+    - "{{ range_src_dir }}"
+    - "{{ wazuh_dir }}"
+
+# The secrets dir is on the VMware shared folder (HGFS): no chmod there (TS-010).
+- name: Secrets directory on the host share
+  ansible.builtin.file:
+    path: "{{ range_secrets_dir }}"
+    state: directory
+
+- name: Download wazuh-docker {{ wazuh_version }}
+  ansible.builtin.get_url:
+    url: "https://github.com/wazuh/wazuh-docker/archive/refs/tags/v{{ wazuh_version }}.tar.gz"
+    dest: "{{ range_src_dir }}/wazuh-docker-{{ wazuh_version }}.tar.gz"
+    mode: "0644"
+
+- name: Unpack wazuh-docker
+  ansible.builtin.unarchive:
+    src: "{{ range_src_dir }}/wazuh-docker-{{ wazuh_version }}.tar.gz"
+    dest: "{{ range_src_dir }}"
+    remote_src: true
+    creates: "{{ range_src_dir }}/wazuh-docker-{{ wazuh_version }}/single-node"
+
+- name: Copy upstream single-node config (first time only, keeps generated certs later)
+  ansible.builtin.copy:
+    src: "{{ range_src_dir }}/wazuh-docker-{{ wazuh_version }}/single-node/{{ item }}"
+    dest: "{{ wazuh_dir }}/"
+    remote_src: true
+    force: false
+  loop:
+    - config
+    - generate-indexer-certs.yml
+
+# ---- secrets (generated once, stored in soc/secrets on the host share; git-ignored) ----
+# Wazuh API password policy needs upper, lower, digit and symbol; the fixed suffix guarantees that.
+# Only '.', '-', '_' are used as symbols: '$' and quotes break compose/YAML.
+- name: Generate passwords (once)
+  ansible.builtin.set_fact:
+    wazuh_admin_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/wazuh_admin_password chars=ascii_letters,digits length=20') }}.Aa9"
+    wazuh_kibanaserver_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/wazuh_kibanaserver_password chars=ascii_letters,digits length=20') }}.Aa9"
+    wazuh_api_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/wazuh_api_password chars=ascii_letters,digits length=20') }}.Aa9"
+  no_log: true
+
+# Pull only when missing: every 'docker pull' (even of a cached tag) costs a Docker Hub
+# request, and anonymous pulls are rate limited per public IP (TS-019).
+- name: Check which Wazuh images are present
+  ansible.builtin.command: docker image inspect wazuh/{{ item }}:{{ wazuh_version }}
+  loop: [wazuh-manager, wazuh-indexer, wazuh-dashboard]
+  register: wazuh_img
+  changed_when: false
+  failed_when: false
+
+- name: Pull missing Wazuh images
+  ansible.builtin.command: docker pull wazuh/{{ item.item }}:{{ wazuh_version }}
+  loop: "{{ wazuh_img.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc != 0
+
+- name: Check stored bcrypt hashes
+  ansible.builtin.stat:
+    path: "{{ range_secrets_dir }}/{{ item }}_hash"
+  loop: [wazuh_admin, wazuh_kibanaserver]
+  register: hash_files
+
+- name: Create bcrypt hashes with the indexer's own hash.sh (once)
+  ansible.builtin.shell: |
+    set -o pipefail
+    docker run --rm -e JAVA_HOME=/usr/share/wazuh-indexer/jdk wazuh/wazuh-indexer:{{ wazuh_version }} \
+      bash /usr/share/wazuh-indexer/plugins/opensearch-security/tools/hash.sh -p '{{ pw }}' \
+      | grep -E '^\$2[aby]\$' | tail -1 > '{{ range_secrets_dir }}/{{ item.item }}_hash'
+    test -s '{{ range_secrets_dir }}/{{ item.item }}_hash'
+  args:
+    executable: /bin/bash
+  vars:
+    pw: "{{ wazuh_admin_password if item.item == 'wazuh_admin' else wazuh_kibanaserver_password }}"
+  loop: "{{ hash_files.results }}"
+  when: not item.stat.exists
+  no_log: true
+
+- name: Read hashes
+  ansible.builtin.set_fact:
+    wazuh_admin_hash: "{{ lookup('ansible.builtin.file', range_secrets_dir ~ '/wazuh_admin_hash') }}"
+    wazuh_kibanaserver_hash: "{{ lookup('ansible.builtin.file', range_secrets_dir ~ '/wazuh_kibanaserver_hash') }}"
+  no_log: true
+
+- name: Put hashes into internal_users.yml
+  ansible.builtin.replace:
+    path: "{{ wazuh_dir }}/config/wazuh_indexer/internal_users.yml"
+    regexp: '^({{ item.user }}:\n  hash: )".*"'
+    replace: '\1"{{ item.hash }}"'
+  loop:
+    - { user: admin, hash: "{{ wazuh_admin_hash }}" }
+    - { user: kibanaserver, hash: "{{ wazuh_kibanaserver_hash }}" }
+  loop_control:
+    label: "{{ item.user }}"
+  register: users_file
+
+# ---- certificates (once) ----
+- name: Generate indexer/manager/dashboard certificates (once)
+  ansible.builtin.command: docker compose -f generate-indexer-certs.yml run --rm generator
+  args:
+    chdir: "{{ wazuh_dir }}"
+    creates: "{{ wazuh_dir }}/config/wazuh_indexer_ssl_certs/root-ca.pem"
+
+# ---- our compose and dashboard config ----
+- name: Render docker-compose.yml
+  ansible.builtin.template:
+    src: /vagrant/soc/wazuh/docker-compose.yml.j2
+    dest: "{{ wazuh_dir }}/docker-compose.yml"
+    mode: "0600"
+
+- name: Render dashboard -> API connection (wazuh.yml)
+  ansible.builtin.copy:
+    dest: "{{ wazuh_dir }}/config/wazuh_dashboard/wazuh.yml"
+    mode: "0644"
+    content: |
+      # managed by ansible (ai-cyber-range)
+      hosts:
+        - 1513629884013:
+            url: "https://wazuh.manager"
+            port: 55000
+            username: wazuh-wui
+            password: "{{ wazuh_api_password }}"
+            run_as: true
+  no_log: true
+
+- name: Start Wazuh
+  ansible.builtin.command: docker compose up -d
+  args:
+    chdir: "{{ wazuh_dir }}"
+  register: up
+  changed_when: up.stderr is search('Started|Recreated|Created')
+
+- name: Wait for the dashboard (first start initializes the indexer, can take minutes)
+  ansible.builtin.uri:
+    url: "https://{{ lab_ip }}/app/login"
+    validate_certs: false
+    status_code: [200, 302]
+  register: dash
+  until: dash.status in [200, 302]
+  retries: 60
+  delay: 10
+
+- name: "Write human-readable access info (host path: ai-cyber-range/soc/secrets/ACCESS-wazuh.txt)"
+  ansible.builtin.copy:
+    dest: "{{ range_secrets_dir }}/ACCESS-wazuh.txt"
+    content: |
+      Wazuh dashboard : https://{{ lab_ip }}
+        user          : admin
+        password      : {{ wazuh_admin_password }}
+      Wazuh API       : https://{{ lab_ip }}:55000
+        user          : wazuh-wui
+        password      : {{ wazuh_api_password }}
+      Agent enrollment: {{ lab_ip }} (1514/tcp events, 1515/tcp enrollment)
+  no_log: true
+
+- name: Wazuh access info
+  ansible.builtin.debug:
+    msg:
+      - "Dashboard : https://{{ lab_ip }}  (credentials: ai-cyber-range/soc/secrets/ACCESS-wazuh.txt)"
+      - "Agents    : {{ lab_ip }}:1514/1515"
