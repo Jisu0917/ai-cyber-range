@@ -5,8 +5,18 @@
 - name: SOAR (needs Shuffle)
   when: shuffle_enabled | default(true)
   block:
+    # The lab IP (host-only subnet) differs per machine (TS-008). shuffle-soar.py must not
+    # hardcode it: record it so the script (and manual pending/answer runs) read the real IP.
+    - name: Record the lab IP for shuffle-soar.py
+      ansible.builtin.copy:
+        dest: /vagrant/soc/secrets/lab_ip
+        content: "{{ lab_ip }}"
+        mode: "0644"
+
     - name: Import the auto-block workflow and start its webhook
       ansible.builtin.command: python3 /vagrant/scripts/guest/shuffle-soar.py import
+      environment:
+        LAB_IP: "{{ lab_ip }}"
       register: soar_import
       changed_when: (soar_import.stdout | from_json).changed
 

@@ -14,12 +14,34 @@ Secrets are read from /vagrant/soc/secrets and never printed.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import urllib.parse
 import urllib.request
 import uuid
 
-LAB_IP = "192.168.3.10"
+
+def _resolve_lab_ip() -> str:
+    """Lab IP is per-machine (the host-only subnet differs per laptop, see TS-008).
+    Resolve it so this script never hardcodes a subnet:
+      1) LAB_IP environment variable (set by the soar Ansible role), else
+      2) /vagrant/soc/secrets/lab_ip (written by the soar role, for manual CLI runs), else
+      3) a last-resort fallback.
+    """
+    env = os.environ.get("LAB_IP")
+    if env and env.strip():
+        return env.strip()
+    try:
+        with open("/vagrant/soc/secrets/lab_ip", encoding="utf-8") as f:
+            val = f.read().strip()
+            if val:
+                return val
+    except OSError:
+        pass
+    return "192.168.3.10"
+
+
+LAB_IP = _resolve_lab_ip()
 SHUFFLE = f"http://{LAB_IP}:5001"
 WF_NAME = "range-auto-block (Wazuh -> ML -> approval -> Active Response)"
 # Bump when build_workflow() changes: import updates an existing workflow whose description
