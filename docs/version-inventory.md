@@ -4,7 +4,7 @@
 표에는 **실제로 확인한 값만** 적는다. 확인 방법(명령)과 근거 화면을 함께 남긴다.
 아직 설치하거나 검증하지 않은 항목은 상태 열에 표시한다.
 
-최종 갱신: 2026-12-04 (05d 에이전트까지)
+최종 갱신: 2026-12-04 (07 ML API까지)
 
 ## 1. 호스트
 
@@ -65,12 +65,12 @@
 | Wazuh manager / indexer / dashboard | 4.14.11 | 설치·검증 완료 (8/8 PASS) | wazuh-docker v4.14.11 single-node, `05-08`, `05-09` |
 | wazuh-certs-generator | 0.0.5 | 인증서 생성에 사용 | upstream `generate-indexer-certs.yml` |
 | Wazuh agent (Rocky `range-rocky`) | 4.14.11-1 (rpm) | 설치·등록·검증 완료 (7/7 PASS), 등록 비밀번호 사용 | packages.wazuh.com 4.x yum, 설치 후 저장소 끔, `05-25`, `05-28` |
+| ML API (`range/ml-api`, FastAPI) | 1.0.0 (fastapi 0.115.6, scikit-learn 1.6.1, python 3.11-slim) | 배포·검증 완료 (9/9 PASS) | 모델 RandomForest, 합성 데이터, `07-01` ~ `07-03` |
 | Shuffle backend / frontend / orborus / worker | 2.3.0 | 설치·검증 완료 (13/13 PASS, TS-020 조치 후) | ghcr.io 태그로 고정, `05-12`, `05-16`, `05-22` |
 | shuffle-security | digest `sha256:809fe822…8549f7` (2026-12-04 시점 latest) | 설치됨 | 버전 태그 없음 (TS-012) |
 | OpenSearch (Shuffle용) | 3.2.0 | 설치됨 (힙 1g, 제한 2g) | Shuffle v2.3.0 compose 기준 |
 | Shuffle 자동 다운로드 앱 | `frikky/shuffle:app_sdk`, `http_1.4.0`, `email_1.3.0`, `shuffle-tools_1.2.0`, `shuffle-subflow_1.0.0/1.1.0`, `sigma_1.0.0`, `shuffle-ai_1.1.0`, `yara_1.0.0` | Shuffle이 첫 실행 때 자동으로 빌드. 유지함 | `05-18`, `05-23`, TS-020 (버전은 받은 시점에 따라 달라질 수 있음) |
 | tenzir/tenzir | (없음) | `SHUFFLE_SKIP_PIPELINES=true`, `SHUFFLE_PIPELINE_ENABLED=false`로 비활성화, 잔재 삭제 | `05-22`, `05-23`, TS-020 |
-| ML API (scikit-learn + FastAPI) | — | 예정 | |
 
 ## 6. 변경 이력
 
@@ -84,3 +84,4 @@
 | 2026-12-04 | 06 | lite/standard 프로필 추가 (`RANGE_PROFILE`). lite: VM 8.5 GB, Wazuh 인덱서 힙 768m, Shuffle OpenSearch 힙 512m. lite 검증 8/8·8/8·13/13, VM 호스트 비용 8.4 GB. standard로 되돌려 재검증 통과 |
 | 2026-12-04 | 05d | Rocky에 Wazuh agent 4.14.11 설치. 매니저 등록 비밀번호 사용, 타깃 VM의 `/vagrant` 공유 해제. Kali → Rocky SSH 공격 탐지(5712·5551 레벨 10 포함), 검증 7/7. 에이전트 메모리 약 80 MiB |
 | 2026-12-04 | 05d (TS-023) | Kali·타깃 VM의 `.vmx`에서 HGFS 끔(남은 공유 항목 제거). Kali 스크립트는 복사 방식. Kali 점검 6/6, 공격 재탐지 7/7 |
+| 2026-12-04 | 07 | ML API 추가 (FastAPI + RandomForest, 합성 데이터 학습). 실제 Kali 공격 경보를 공격 확률 1.00으로 판정, 검증 9/9. 컨테이너 약 99 MiB |

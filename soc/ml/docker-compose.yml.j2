@@ -1,0 +1,30 @@
+# Managed by ansible (ai-cyber-range). ML API (FastAPI + scikit-learn), built from ml/.
+# - port bound to the lab IP only; API key required (soc/secrets/ml_api_key)
+# - joins the Wazuh network to query wazuh.indexer:9200 (never published) with TLS verified
+#   against the range root CA
+services:
+  ml-api:
+    build: ./src
+    image: range/ml-api:{{ ml_api_version }}
+    container_name: ml-api
+    restart: unless-stopped
+    mem_limit: {{ ml_api_mem }}
+    ports:
+      - "{{ lab_ip }}:{{ ml_api_port }}:8000"
+    environment:
+      - ML_API_KEY={{ ml_api_key }}
+      - ML_THRESHOLD={{ ml_threshold }}
+      - INDEXER_URL=https://wazuh.indexer:9200
+      - INDEXER_USERNAME=admin
+      - INDEXER_PASSWORD={{ wazuh_admin_password }}
+      - INDEXER_CA=/certs/root-ca.pem
+      - TZ={{ range_timezone }}
+    volumes:
+      - ./root-ca.pem:/certs/root-ca.pem:ro
+    networks:
+      - wazuh
+
+networks:
+  wazuh:
+    name: wazuh_default
+    external: true

@@ -1,0 +1,77 @@
+---
+# ML API (stage 7): FastAPI + scikit-learn model, trained at image build time (fixed seed).
+- name: ML directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop:
+    - "{{ ml_dir }}"
+    - "{{ ml_dir }}/src"
+
+- name: API key and indexer password (once)
+  ansible.builtin.set_fact:
+    ml_api_key: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/ml_api_key chars=hexdigits length=32') }}"
+    wazuh_admin_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/wazuh_admin_password chars=ascii_letters,digits length=20') }}.Aa9"
+  no_log: true
+
+# Copy (not bind) the source so builds do not read from the HGFS share.
+- name: ML source
+  ansible.builtin.copy:
+    src: "/vagrant/ml/{{ item }}"
+    dest: "{{ ml_dir }}/src/{{ item }}"
+    mode: "0644"
+  loop: [Dockerfile, .dockerignore, requirements.txt, features.py, train.py, app.py]
+  register: ml_src
+
+# The range root CA is a public certificate; the API verifies the indexer against it.
+- name: Range root CA for the API
+  ansible.builtin.copy:
+    src: "{{ wazuh_dir }}/config/wazuh_indexer_ssl_certs/root-ca.pem"
+    dest: "{{ ml_dir }}/root-ca.pem"
+    remote_src: true
+    mode: "0644"
+
+- name: Render docker-compose.yml
+  ansible.builtin.template:
+    src: /vagrant/soc/ml/docker-compose.yml.j2
+    dest: "{{ ml_dir }}/docker-compose.yml"
+    mode: "0600"
+  no_log: true
+
+- name: Check the ML image
+  ansible.builtin.command: docker image inspect range/ml-api:{{ ml_api_version }}
+  register: ml_img
+  changed_when: false
+  failed_when: false
+
+- name: Build the ML image (trains the model)
+  ansible.builtin.command: docker compose build
+  args:
+    chdir: "{{ ml_dir }}"
+  when: ml_src.changed or ml_img.rc != 0
+
+- name: Start the ML API
+  ansible.builtin.command: docker compose up -d
+  args:
+    chdir: "{{ ml_dir }}"
+  register: ml_up
+  changed_when: ml_up.stderr is search('Started|Recreated|Created')
+
+- name: Wait for the ML API
+  ansible.builtin.uri:
+    url: "http://{{ lab_ip }}:{{ ml_api_port }}/health"
+  register: ml_health
+  until: ml_health.status == 200
+  retries: 30
+  delay: 5
+
+- name: "Write access info (host path: ai-cyber-range/soc/secrets/ACCESS-ml.txt)"
+  ansible.builtin.copy:
+    dest: "{{ range_secrets_dir }}/ACCESS-ml.txt"
+    content: |
+      ML API  : http://{{ lab_ip }}:{{ ml_api_port }}  (docs: /docs)
+      header  : X-API-Key: {{ ml_api_key }}
+      example : curl -s -H 'X-API-Key: <key>' -H 'Content-Type: application/json' \
+                -d '{"srcip":"192.168.3.20"}' http://{{ lab_ip }}:{{ ml_api_port }}/report
+  no_log: true

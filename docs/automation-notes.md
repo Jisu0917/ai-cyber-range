@@ -24,6 +24,7 @@
 | 13 | 이미지 받기 정책 | 이미지가 없을 때만 받는다 (`docker image inspect` → 없으면 `pull`). compose는 `up`의 기본 정책(missing) 사용 | Docker Hub 익명 요청 한도 (TS-019). 수업용으로는 이미지 오프라인 번들을 검토 |
 | 14 | 프로필 선택 (lite/standard) | `$env:RANGE_PROFILE='lite'` → `vagrant up soc --provision` (켜져 있으면 `vagrant reload soc --provision`). Vagrantfile이 VM 메모리를 고르고 `range_profile`을 Ansible에 넘긴다 → `vars/profile-<이름>.yml` | setup.ps1이 호스트 RAM으로 추천(16GB → lite, 24GB 이상 → standard), 사용자가 강제 지정 가능. 새 PowerShell 창마다 다시 지정해야 하므로 setup.ps1이 매번 설정한다. 상세: [06-profiles.md](06-profiles.md) |
 | 15 | Wazuh 에이전트 (5d) | `vagrant provision soc`(등록 비밀번호) → `vagrant up rocky --provision`(셸 프로비저너 `install-wazuh-agent.sh`) → Kali에서 `attack-ssh-bruteforce.sh` → SOC에서 `verify-agents.sh` (7/7) | **SOC를 먼저** 프로비저닝해야 한다(비밀번호 파일이 없으면 타깃 프로비저닝이 멈춤). 타깃은 패키지 설치에 인터넷(NAT)이 필요하다. Rocky 설치 3.8분 |
+| 16 | ML API (7) | `vagrant provision soc` (ml_api 역할: `ml/` 복사 → `docker compose build`로 모델 학습 → `up -d` → `/health` 대기) → `verify-ml.sh` (9/9) | 이미지를 처음 빌드할 때 PyPI에서 패키지를 받는다(약 1~2분, 인터넷 필요). 오프라인 묶음에는 `range/ml-api:1.0.0` 이미지를 넣는다. 상세: [07-ml-api.md](07-ml-api.md) |
 
 ## B. 학생 노트북마다 달라지는 값 (자동 감지 또는 입력 필요)
 
@@ -229,6 +230,9 @@
 | Kali·타깃 VM에는 호스트 폴더를 전혀 주지 않음 (`.vmx`에서 HGFS 끔) | 타깃은 실습에서 공격당하는 VM이고, Kali는 공격자다. 공유 폴더가 있으면 `soc/secrets`가 노출되고, SOC가 root로 실행하는 스크립트를 바꿀 수 있다. 게스트의 `disabled`·`ro`만으로는 막을 수 없었다(TS-023). 등록 비밀번호는 호스트가 환경변수로, Kali 스크립트는 복사로 전달한다 |
 | 에이전트는 타깃에만 (Kali 제외) | Kali는 공격자다. 모니터링하면 잡음이 늘고 메모리를 더 쓴다 (사용자 결정) |
 | 에이전트 버전 = 매니저 버전, 업그레이드 차단 | 에이전트가 매니저보다 새 버전이면 연결되지 않는다. rpm은 저장소를 끄고, deb는 `apt-mark hold` |
+| ML 모델은 합성 데이터로 이미지 빌드 때 학습 (시드 고정) | 실습 환경에는 실제 정상 트래픽 기록이 없다. 빌드 때 학습하면 모델 파일을 저장소에 넣지 않아도 누구나 같은 모델을 얻는다 |
+| ML API가 인덱서를 직접 조회 | Shuffle은 출발지 IP만 넘기면 된다. 5분 창의 특징을 Shuffle 워크플로에서 계산하지 않아도 된다 |
+| AI 요약 대신 규칙 기반 보고서 | 사용자 결정(시간 제약). 무료 LLM 의존과 외부 전송도 없어진다 |
 
 ---
 
