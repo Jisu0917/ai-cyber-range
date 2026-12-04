@@ -77,6 +77,37 @@ Vagrant.configure("2") do |config|
         v.vmx["memsize"]     = m[:mem].to_s
         v.vmx["numvcpus"]    = m[:cpus].to_s
         v.vmx["virtualHW.version"] = m[:hw] if m[:hw]
+        unless m[:role] == :soc
+          # Attacker and targets get no host folder at all (TS-023). 'disabled: true' on the
+          # synced folder only stops the guest-side mount: a share already written into the
+          # .vmx stays offered by the host, and root in the guest can mount it read-write.
+          # So switch HGFS off in the VM itself and retire any leftover share entry.
+          v.vmx["isolation.tools.hgfs.disable"] = "TRUE"
+          v.vmx["sharedfolder.maxnum"]          = "0"
+          v.vmx["sharedfolder0.present"]        = "FALSE"
+          v.vmx["sharedfolder0.enabled"]        = "FALSE"
+          v.vmx["hgfs.maprootshare"]            = "FALSE"
+          v.vmx["hgfs.linkrootshare"]           = "FALSE"
+        end
+      end
+
+      if m[:role] == :attacker
+        # The attacker gets no shared folder at all:
+        #  - the repo share would expose soc/secrets;
+        #  - even a scripts-only share mounted 'ro' can be remounted read-write by root on
+        #    Kali (host-side writeAccess stays TRUE), and the SOC runs those scripts as root.
+        # Instead copy scripts/ in on every 'vagrant up' / 'vagrant provision', to the same
+        # path, so 'bash /vagrant/scripts/guest/attack-ssh-bruteforce.sh' keeps working.
+        node.vm.synced_folder "..", "/vagrant", disabled: true
+        node.vm.provision "scripts-upload", type: "file", run: "always",
+          source: "../scripts", destination: "/tmp/range-scripts"
+        node.vm.provision "scripts-install", type: "shell", run: "always", inline: <<~SH
+          set -e
+          rm -rf /vagrant/scripts && mkdir -p /vagrant
+          mv /tmp/range-scripts /vagrant/scripts
+          chown -R root:root /vagrant/scripts && chmod -R u=rwX,go=rX /vagrant/scripts
+          echo "[kali] scripts copied to /vagrant/scripts ($(find /vagrant/scripts -type f | wc -l) files, no shared folder)"
+        SH
       end
 
       if m[:role] == :target

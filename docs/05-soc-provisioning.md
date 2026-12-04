@@ -1,6 +1,6 @@
 # 05. SOC 프로비저닝 기록 (5a, 5b, 5c, 5d 완료)
 
-설계: [05-soc-design.md](05-soc-design.md) (디스크 A안 승인) / 단계별 화면: `docs/screenshots/`(로컬에만 보관, 저장소 제외)의 `05-01` ~ `05-28`
+설계: [05-soc-design.md](05-soc-design.md) (디스크 A안 승인) / 단계별 화면: `docs/screenshots/`(로컬에만 보관, 저장소 제외)의 `05-01` ~ `05-31`
 
 ## 실행 방법 (재현)
 
@@ -167,7 +167,7 @@ vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/verify-agents.sh range-rock
 |---|---|
 | `ansible/roles/wazuh` | `wazuh_enroll_password` 1회 생성, `authd.pass` 작성, `wazuh_manager.conf`의 `use_password`를 `yes`로 변경. 내용만 바뀌고 컨테이너가 재생성되지 않았으면 매니저 재시작 |
 | `soc/wazuh/docker-compose.yml.j2` | `authd.pass`를 `/wazuh-config-mount/etc/authd.pass`에 읽기 전용으로 마운트. 이미지의 시작 스크립트가 `/wazuh-config-mount/*`를 `/var/ossec`로 복사한다 |
-| `vagrant/Vagrantfile` | 타깃(`role: :target`)은 `/vagrant` 공유를 끈다. 호스트에서 `soc/secrets/wazuh_enroll_password`를 읽어 셸 프로비저너에 환경변수로 넘긴다. 파일이 없으면 "SOC를 먼저 프로비저닝" 오류로 멈춘다 |
+| `vagrant/Vagrantfile` | 타깃(`role: :target`)은 `/vagrant` 공유를 끄고 `.vmx`에서 HGFS도 끈다(TS-023). 호스트에서 `soc/secrets/wazuh_enroll_password`를 읽어 셸 프로비저너에 환경변수로 넘긴다. 파일이 없으면 "SOC를 먼저 프로비저닝" 오류로 멈춘다 |
 | `scripts/guest/install-wazuh-agent.sh` | rpm(dnf)과 deb(apt) 모두 지원. 공식 저장소에서 4.14.11 고정 설치 → 저장소 끄기(rpm) 또는 `apt-mark hold`(deb) → 등록 확인. 이미 설치·등록·실행 중이면 아무것도 하지 않는다. 비밀번호는 출력하지 않는다 |
 | `scripts/guest/verify-agents.sh` | SOC에서 실행하는 7개 검사 |
 | `scripts/guest/attack-ssh-bruteforce.sh` | Kali에서 실행. 사용자 4개 × 비밀번호 8개를 느리게 시도한다. 사설 IP가 아니면 거부 |
@@ -180,7 +180,7 @@ vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/verify-agents.sh range-rock
 | SOC 프로비저닝 | changed=5 (매니저 재생성), 재실행 **changed=0**. `verify-wazuh.sh` 8/8 유지 (`05-24`) |
 | Rocky 에이전트 설치 | 3.8분. `range-rocky`가 id 001로 등록됨 (`05-25`) |
 | 재실행 | "already installed, enrolled and running - nothing to do" (`05-26`) |
-| 공유 폴더 | 타깃의 `/vagrant`는 비어 있고 hgfs 마운트 0개 |
+| 공유 폴더 | 처음에는 타깃의 `/vagrant`가 비어 있고 hgfs 마운트가 0개인 것만 보고 해제됐다고 판단했다. **실제로는 `.vmx`에 공유가 남아 있었다(TS-023).** 조치 후 Rocky root로도 공유가 보이지 않는다 (`05-30`) |
 | 틀린 비밀번호로 등록 | 매니저가 `Invalid password`로 거부, `client.keys` 그대로 |
 | 에이전트 메모리 (Rocky) | 약 80 MiB (modulesd 43, syscheckd 16, logcollector 11, agentd 8, execd 3) |
 | 공격 | Kali → Rocky SSH 32회, 성공 0 (`05-27`) |
@@ -201,6 +201,6 @@ vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/verify-agents.sh range-rock
 
 ### 남은 일
 
-- Kali에는 아직 `/vagrant` 공유가 있다. 그래서 Kali 안에서 `soc/secrets`(Wazuh 관리자 비밀번호 등)를 읽을 수 있다. 공격 스크립트를 공유 폴더로 실행하고 있어서 이번에는 그대로 두었다. 수업용으로는 막는 편이 좋다.
+- ~~Kali의 `/vagrant` 공유~~ → 조치 완료(TS-023). Kali와 타깃 모두 `.vmx`에서 HGFS를 껐다. Kali의 스크립트는 `vagrant up`/`provision` 때마다 `/vagrant/scripts`로 복사된다. 확인: `vagrant ssh kali -c 'bash /vagrant/scripts/guest/check-kali-share.sh'` (6/6)
 - Ubuntu 타깃은 아직 만들지 않았다. 같은 스크립트(deb 경로)를 쓰지만 아직 검증하지 않았다.
 - lite 프로필(Rocky 1GB)에서 에이전트를 켠 상태는 아직 측정하지 않았다. 에이전트 80 MiB만큼 여유가 줄어든다.

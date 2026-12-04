@@ -188,6 +188,25 @@
 - **해결:** 두 값을 먼저 변수에 담아 출력하고(`v4.14.11 / v4.14.11`), 비교 전에 `[ -n "$AGT_V" ]`로 비어 있지 않은지 확인하도록 고쳤다.
 - **교훈:** PASS 판정만 보지 말고, 비교한 실제 값을 출력에 남긴다. 그래야 증거 화면만 보고도 검사가 제대로였는지 알 수 있다.
 
+### TS-023 공유 폴더를 꺼도 호스트가 계속 제공함 (Kali·타깃에서 soc/secrets 노출)
+- **발견 경위:** Kali의 `/vagrant` 공유를 막는 작업 중에 발견했다.
+  1. 처음에는 Kali에 `scripts/`만 읽기 전용(`mount_options: ["ro"]`)으로 공유했다. 그런데 `ro`는 게스트 안의 마운트 옵션일 뿐이다. 호스트 쪽 `.vmx`는 `writeAccess = "TRUE"`였고, Kali의 root가 `vmhgfs-fuse .host:/-vagrant-scripts <dir> -o rw`로 다시 마운트하자 쓰기가 됐다. SOC는 이 스크립트를 root로 실행하므로 **Kali → SOC 권한 상승 경로**가 생긴다.
+  2. 더 큰 문제가 있었다. 5d에서 `synced_folder ..., disabled: true`로 끈 **Rocky의 공유도 `.vmx`에 그대로 남아 있었다**(`sharedfolder0.hostpath = 저장소 루트`). Rocky의 root가 직접 마운트하니 `soc/secrets` 12개 파일을 읽을 수 있었고, 저장소 전체에 쓸 수도 있었다.
+  - 5d에서는 게스트 안의 마운트(hgfs 0개, `/vagrant` 비어 있음)만 보고 "공유 해제"로 판단했다. **이 판단은 틀렸다.** 호스트가 무엇을 제공하는지(`vmware-hgfsclient`)는 확인하지 않았다.
+- **원인:** Vagrant는 synced folder를 끄면 게스트에서 마운트만 하지 않는다. 이미 `.vmx`에 써 둔 공유 항목은 지우지 않는다. VMware HGFS의 읽기·쓰기 권한은 게스트 마운트 옵션이 아니라 호스트(`.vmx`) 설정으로 정해진다.
+- **해결:**
+  1. Vagrantfile에서 SOC가 아닌 VM(Kali, 타깃)은 `.vmx`에서 HGFS 자체를 끈다: `isolation.tools.hgfs.disable = TRUE`, `sharedfolder.maxnum = 0`, `sharedfolder0.present/enabled = FALSE`, `hgfs.maprootshare/linkrootshare = FALSE`. `vagrant reload`로 적용된다.
+  2. Kali는 공유 대신 `vagrant up`/`provision` 때마다 `scripts/`를 **복사**한다(file 프로비저너 + root 소유, `run: "always"`). 경로는 `/vagrant/scripts` 그대로라 기존 명령을 바꿀 필요가 없다. Kali가 자기 복사본을 고쳐도 호스트 원본과 SOC에는 영향이 없다.
+  3. 검사 스크립트 `test-hgfs-remount.sh`(root로 직접 마운트 시도)와 `check-kali-share.sh`(6개 검사)를 추가했다.
+- **결과:**
+  - Rocky와 Kali에서 root로도 "shares offered: none", `.host:/` 마운트가 거부된다.
+  - Kali 점검 6/6.
+  - Rocky 에이전트는 정상 동작한다.
+  - 복사된 스크립트로 다시 공격했을 때 탐지 7/7.
+  - 화면: `05-29` ~ `05-31`.
+- **노출 기간:** 5d(타깃 공유 해제)부터 이번 조치까지 같은 날 몇 시간이다. 그 사이 Rocky에 접근한 것은 이 작업의 SSH 공격(실패 32회)과 점검뿐이다. 실습망은 host-only로 격리돼 있다. `soc/secrets`의 비밀번호는 바꾸지 않았다. 바꾸려면 파일을 지우고 `vagrant provision soc`를 실행하면 되지만, 인증서·해시도 같이 다시 만들어야 하므로 별도로 판단한다.
+- **원클릭 반영:** 처음부터 이 Vagrantfile로 만든 VM은 공유 항목이 생기지 않는다. 기존 VM은 `vagrant reload <kali|rocky|ubuntu>`가 필요하다. **검증 규칙: 공유를 막았는지는 게스트 마운트가 아니라 게스트 root의 `vmware-hgfsclient` 결과로 확인한다.**
+
 ---
 
 ## D. 설계 결정 기록 (왜 이렇게 했는가)
@@ -207,7 +226,7 @@
 | bcrypt 해시는 Wazuh 인덱서 이미지의 `hash.sh`로 생성하고 파일로 보관 | 호환성이 보장되고, 재실행할 때 해시가 바뀌지 않는다(멱등성) |
 | 타깃 에이전트는 셸 프로비저너로 설치 (Ansible 아님) | 타깃 VM에 Ansible을 설치하지 않아도 된다(Rocky 8은 Python 3.11이 필요하고, lite에서는 1GB뿐). 스크립트 하나로 rpm과 deb를 모두 처리한다 (사용자 결정) |
 | 에이전트 등록에 비밀번호 사용 | upstream은 누구나 등록할 수 있다. 공격자 VM(Kali)이 같은 망에 있으므로 가짜 에이전트 등록을 막는다 (사용자 결정) |
-| 타깃 VM에는 `/vagrant` 공유를 붙이지 않음 | 타깃은 실습에서 공격당하는 VM이다. 공유 폴더가 있으면 `soc/secrets` 전체가 노출된다. 등록 비밀번호만 호스트가 환경변수로 넘긴다 |
+| Kali·타깃 VM에는 호스트 폴더를 전혀 주지 않음 (`.vmx`에서 HGFS 끔) | 타깃은 실습에서 공격당하는 VM이고, Kali는 공격자다. 공유 폴더가 있으면 `soc/secrets`가 노출되고, SOC가 root로 실행하는 스크립트를 바꿀 수 있다. 게스트의 `disabled`·`ro`만으로는 막을 수 없었다(TS-023). 등록 비밀번호는 호스트가 환경변수로, Kali 스크립트는 복사로 전달한다 |
 | 에이전트는 타깃에만 (Kali 제외) | Kali는 공격자다. 모니터링하면 잡음이 늘고 메모리를 더 쓴다 (사용자 결정) |
 | 에이전트 버전 = 매니저 버전, 업그레이드 차단 | 에이전트가 매니저보다 새 버전이면 연결되지 않는다. rpm은 저장소를 끄고, deb는 `apt-mark hold` |
 

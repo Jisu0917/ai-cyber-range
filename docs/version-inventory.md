@@ -83,3 +83,4 @@
 | 2026-12-04 | 05c (TS-020) | orborus 파이프라인(Tenzir) 비활성화, `tenzir/tenzir:main` 삭제. 검증 13/13. SOC Docker 이미지 합계 16.96 → 15.08 GB, 컨테이너 메모리 합계 3881 MiB |
 | 2026-12-04 | 06 | lite/standard 프로필 추가 (`RANGE_PROFILE`). lite: VM 8.5 GB, Wazuh 인덱서 힙 768m, Shuffle OpenSearch 힙 512m. lite 검증 8/8·8/8·13/13, VM 호스트 비용 8.4 GB. standard로 되돌려 재검증 통과 |
 | 2026-12-04 | 05d | Rocky에 Wazuh agent 4.14.11 설치. 매니저 등록 비밀번호 사용, 타깃 VM의 `/vagrant` 공유 해제. Kali → Rocky SSH 공격 탐지(5712·5551 레벨 10 포함), 검증 7/7. 에이전트 메모리 약 80 MiB |
+| 2026-12-04 | 05d (TS-023) | Kali·타깃 VM의 `.vmx`에서 HGFS 끔(남은 공유 항목 제거). Kali 스크립트는 복사 방식. Kali 점검 6/6, 공격 재탐지 7/7 |
