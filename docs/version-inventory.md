@@ -4,7 +4,7 @@
 표에는 **실제로 확인한 값만** 적는다. 확인 방법(명령)과 근거 화면을 함께 남긴다.
 아직 설치하거나 검증하지 않은 항목은 상태 열에 표시한다.
 
-최종 갱신: 2026-12-04 (05c 완료, TS-020 조치, 06 프로필)
+최종 갱신: 2026-12-04 (05d 에이전트까지)
 
 ## 1. 호스트
 
@@ -64,6 +64,7 @@
 | Docker Compose (plugin) | v5.8.1 | 설치됨 | `docker compose version`, `05-05` |
 | Wazuh manager / indexer / dashboard | 4.14.11 | 설치·검증 완료 (8/8 PASS) | wazuh-docker v4.14.11 single-node, `05-08`, `05-09` |
 | wazuh-certs-generator | 0.0.5 | 인증서 생성에 사용 | upstream `generate-indexer-certs.yml` |
+| Wazuh agent (Rocky `range-rocky`) | 4.14.11-1 (rpm) | 설치·등록·검증 완료 (7/7 PASS), 등록 비밀번호 사용 | packages.wazuh.com 4.x yum, 설치 후 저장소 끔, `05-25`, `05-28` |
 | Shuffle backend / frontend / orborus / worker | 2.3.0 | 설치·검증 완료 (13/13 PASS, TS-020 조치 후) | ghcr.io 태그로 고정, `05-12`, `05-16`, `05-22` |
 | shuffle-security | digest `sha256:809fe822…8549f7` (2026-12-04 시점 latest) | 설치됨 | 버전 태그 없음 (TS-012) |
 | OpenSearch (Shuffle용) | 3.2.0 | 설치됨 (힙 1g, 제한 2g) | Shuffle v2.3.0 compose 기준 |
@@ -81,3 +82,4 @@
 | 2026-12-04 | 05c | Shuffle 2.3.0 설치·검증. Wazuh와 동시 실행 메모리 실측 합계 3.95 GB. SOC Docker 이미지 합계 16.9 GB (Shuffle 자동 다운로드 포함) |
 | 2026-12-04 | 05c (TS-020) | orborus 파이프라인(Tenzir) 비활성화, `tenzir/tenzir:main` 삭제. 검증 13/13. SOC Docker 이미지 합계 16.96 → 15.08 GB, 컨테이너 메모리 합계 3881 MiB |
 | 2026-12-04 | 06 | lite/standard 프로필 추가 (`RANGE_PROFILE`). lite: VM 8.5 GB, Wazuh 인덱서 힙 768m, Shuffle OpenSearch 힙 512m. lite 검증 8/8·8/8·13/13, VM 호스트 비용 8.4 GB. standard로 되돌려 재검증 통과 |
+| 2026-12-04 | 05d | Rocky에 Wazuh agent 4.14.11 설치. 매니저 등록 비밀번호 사용, 타깃 VM의 `/vagrant` 공유 해제. Kali → Rocky SSH 공격 탐지(5712·5551 레벨 10 포함), 검증 7/7. 에이전트 메모리 약 80 MiB |

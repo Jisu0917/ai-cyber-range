@@ -1,6 +1,6 @@
-# 05. SOC 프로비저닝 기록 (5a, 5b, 5c 완료, TS-020 조치)
+# 05. SOC 프로비저닝 기록 (5a, 5b, 5c, 5d 완료)
 
-설계: [05-soc-design.md](05-soc-design.md) (디스크 A안 승인) / 단계별 화면: `docs/screenshots/`(로컬에만 보관, 저장소 제외)의 `05-01` ~ `05-23`
+설계: [05-soc-design.md](05-soc-design.md) (디스크 A안 승인) / 단계별 화면: `docs/screenshots/`(로컬에만 보관, 저장소 제외)의 `05-01` ~ `05-28`
 
 ## 실행 방법 (재현)
 
@@ -140,3 +140,67 @@ vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/verify-shuffle.sh 192.168.3
 
 1. Edge에서 `https://192.168.3.10:3443` 접속 (인증서 경고가 뜨면 "고급 → 계속")
 2. 사용자 `admin`. 비밀번호는 `ai-cyber-range\soc\secrets\ACCESS-shuffle.txt`에 있다.
+## 5d: Wazuh 에이전트 (타깃 VM)
+
+사용자 결정 (2026-12-04):
+- 설치 방식: Vagrant 셸 프로비저너.
+- 등록 비밀번호: 사용한다.
+- 에이전트 대상: 타깃 VM에만 설치한다(Kali 제외).
+
+### 실행 방법
+
+```powershell
+vagrant provision soc              # 등록 비밀번호 생성·적용 (SOC를 먼저)
+vagrant up rocky --provision       # 이미 켜져 있으면: vagrant provision rocky
+```
+
+검증 (Kali에서 공격한 뒤 SOC에서 확인):
+
+```powershell
+vagrant ssh kali -c 'bash /vagrant/scripts/guest/attack-ssh-bruteforce.sh 192.168.3.31'
+vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/verify-agents.sh range-rocky 192.168.3.20'
+```
+
+### 구성
+
+| 위치 | 내용 |
+|---|---|
+| `ansible/roles/wazuh` | `wazuh_enroll_password` 1회 생성, `authd.pass` 작성, `wazuh_manager.conf`의 `use_password`를 `yes`로 변경. 내용만 바뀌고 컨테이너가 재생성되지 않았으면 매니저 재시작 |
+| `soc/wazuh/docker-compose.yml.j2` | `authd.pass`를 `/wazuh-config-mount/etc/authd.pass`에 읽기 전용으로 마운트. 이미지의 시작 스크립트가 `/wazuh-config-mount/*`를 `/var/ossec`로 복사한다 |
+| `vagrant/Vagrantfile` | 타깃(`role: :target`)은 `/vagrant` 공유를 끈다. 호스트에서 `soc/secrets/wazuh_enroll_password`를 읽어 셸 프로비저너에 환경변수로 넘긴다. 파일이 없으면 "SOC를 먼저 프로비저닝" 오류로 멈춘다 |
+| `scripts/guest/install-wazuh-agent.sh` | rpm(dnf)과 deb(apt) 모두 지원. 공식 저장소에서 4.14.11 고정 설치 → 저장소 끄기(rpm) 또는 `apt-mark hold`(deb) → 등록 확인. 이미 설치·등록·실행 중이면 아무것도 하지 않는다. 비밀번호는 출력하지 않는다 |
+| `scripts/guest/verify-agents.sh` | SOC에서 실행하는 7개 검사 |
+| `scripts/guest/attack-ssh-bruteforce.sh` | Kali에서 실행. 사용자 4개 × 비밀번호 8개를 느리게 시도한다. 사설 IP가 아니면 거부 |
+| `scripts/guest/agent-mem.sh` | 타깃의 에이전트 상태와 메모리. 타깃에는 공유 폴더가 없으므로 `vagrant upload`로 올려서 실행한다 |
+
+### 결과
+
+| 항목 | 결과 |
+|---|---|
+| SOC 프로비저닝 | changed=5 (매니저 재생성), 재실행 **changed=0**. `verify-wazuh.sh` 8/8 유지 (`05-24`) |
+| Rocky 에이전트 설치 | 3.8분. `range-rocky`가 id 001로 등록됨 (`05-25`) |
+| 재실행 | "already installed, enrolled and running - nothing to do" (`05-26`) |
+| 공유 폴더 | 타깃의 `/vagrant`는 비어 있고 hgfs 마운트 0개 |
+| 틀린 비밀번호로 등록 | 매니저가 `Invalid password`로 거부, `client.keys` 그대로 |
+| 에이전트 메모리 (Rocky) | 약 80 MiB (modulesd 43, syscheckd 16, logcollector 11, agentd 8, execd 3) |
+| 공격 | Kali → Rocky SSH 32회, 성공 0 (`05-27`) |
+| 검증 | `verify-agents.sh` **7/7 PASS** (`05-28`) |
+
+탐지된 경보 (Rocky, 출발지 192.168.3.20):
+
+| 규칙 | 레벨 | 설명 | 건수 |
+|---|---|---|---|
+| 5710 | 5 | sshd: 없는 사용자로 로그인 시도 | 33 |
+| 5760 | 5 | sshd: 인증 실패 | 7 |
+| 5503 | 5 | PAM: 로그인 실패 | 7 |
+| 5712 | 10 | sshd: 무차별 대입 공격 (없는 사용자) | 1 |
+| 5551 | 10 | PAM: 짧은 시간에 여러 번 로그인 실패 | 1 |
+
+- 인덱서(`wazuh-alerts-*`)에서도 공격자 IP로 52건이 검색된다. 대시보드에서 볼 수 있다.
+- 레벨 10 경보(5712, 5551)는 다음 단계(Shuffle 연동, 승인 후 Active Response)의 트리거 후보다.
+
+### 남은 일
+
+- Kali에는 아직 `/vagrant` 공유가 있다. 그래서 Kali 안에서 `soc/secrets`(Wazuh 관리자 비밀번호 등)를 읽을 수 있다. 공격 스크립트를 공유 폴더로 실행하고 있어서 이번에는 그대로 두었다. 수업용으로는 막는 편이 좋다.
+- Ubuntu 타깃은 아직 만들지 않았다. 같은 스크립트(deb 경로)를 쓰지만 아직 검증하지 않았다.
+- lite 프로필(Rocky 1GB)에서 에이전트를 켠 상태는 아직 측정하지 않았다. 에이전트 80 MiB만큼 여유가 줄어든다.

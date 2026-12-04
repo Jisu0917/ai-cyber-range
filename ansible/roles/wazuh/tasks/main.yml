@@ -49,6 +49,8 @@
     wazuh_admin_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/wazuh_admin_password chars=ascii_letters,digits length=20') }}.Aa9"
     wazuh_kibanaserver_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/wazuh_kibanaserver_password chars=ascii_letters,digits length=20') }}.Aa9"
     wazuh_api_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/wazuh_api_password chars=ascii_letters,digits length=20') }}.Aa9"
+    # Agent enrollment (1515). Targets get it from the Vagrantfile, never via a shared folder.
+    wazuh_enroll_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/wazuh_enroll_password chars=ascii_letters,digits length=24') }}"
   no_log: true
 
 # Pull only when missing: every 'docker pull' (even of a cached tag) costs a Docker Hub
@@ -135,12 +137,38 @@
             run_as: true
   no_log: true
 
+# ---- agent enrollment password (5d) ----
+# Upstream accepts any agent on 1515 (use_password no). Kali shares the lab network,
+# so require the generated password. The image copies /wazuh-config-mount/* into
+# /var/ossec on every start, so authd.pass is mounted there (see compose).
+- name: Enrollment password file for wazuh-authd
+  ansible.builtin.copy:
+    dest: "{{ wazuh_dir }}/config/wazuh_cluster/authd.pass"
+    content: "{{ wazuh_enroll_password }}\n"
+    mode: "0640"
+  register: authd_pass
+  no_log: true
+
+- name: Require the enrollment password (use_password yes)
+  ansible.builtin.replace:
+    path: "{{ wazuh_dir }}/config/wazuh_cluster/wazuh_manager.conf"
+    regexp: '<use_password>no</use_password>'
+    replace: '<use_password>yes</use_password>'
+  register: authd_conf
+
 - name: Start Wazuh
   ansible.builtin.command: docker compose up -d
   args:
     chdir: "{{ wazuh_dir }}"
   register: up
   changed_when: up.stderr is search('Started|Recreated|Created')
+
+# Bind-mounted file contents changed but the container was not recreated: restart to re-copy them.
+- name: Restart the manager to apply enrollment settings
+  ansible.builtin.command: docker compose restart wazuh.manager
+  args:
+    chdir: "{{ wazuh_dir }}"
+  when: (authd_pass.changed or authd_conf.changed) and up.stderr is not search('wazuh.manager.*(Recreated|Created)')
 
 - name: Wait for the dashboard (first start initializes the indexer, can take minutes)
   ansible.builtin.uri:
@@ -163,6 +191,7 @@
         user          : wazuh-wui
         password      : {{ wazuh_api_password }}
       Agent enrollment: {{ lab_ip }} (1514/tcp events, 1515/tcp enrollment)
+        password      : {{ wazuh_enroll_password }}
   no_log: true
 
 - name: Wazuh access info

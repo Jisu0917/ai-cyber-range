@@ -23,6 +23,7 @@
 | 12 | SOC 프로비저닝 5c (Shuffle) | 같은 `vagrant provision soc` (shuffle 역할 추가). 비밀번호·키 생성(1회) → .env/compose 렌더링 → `docker compose up -d` → 프런트엔드·백엔드 대기 → **users 인덱스에 admin이 생길 때까지 대기** | 첫 실행 2.9분. 검증: `sudo bash scripts/guest/verify-shuffle.sh <lab_ip>` (10/10, TS-020 조치 후 13/13). 재실행 changed=0. orborus에 `SHUFFLE_SKIP_PIPELINES=true`, `SHUFFLE_PIPELINE_ENABLED=false`를 줘서 Tenzir를 받지 않음 |
 | 13 | 이미지 받기 정책 | 이미지가 없을 때만 받는다 (`docker image inspect` → 없으면 `pull`). compose는 `up`의 기본 정책(missing) 사용 | Docker Hub 익명 요청 한도 (TS-019). 수업용으로는 이미지 오프라인 번들을 검토 |
 | 14 | 프로필 선택 (lite/standard) | `$env:RANGE_PROFILE='lite'` → `vagrant up soc --provision` (켜져 있으면 `vagrant reload soc --provision`). Vagrantfile이 VM 메모리를 고르고 `range_profile`을 Ansible에 넘긴다 → `vars/profile-<이름>.yml` | setup.ps1이 호스트 RAM으로 추천(16GB → lite, 24GB 이상 → standard), 사용자가 강제 지정 가능. 새 PowerShell 창마다 다시 지정해야 하므로 setup.ps1이 매번 설정한다. 상세: [06-profiles.md](06-profiles.md) |
+| 15 | Wazuh 에이전트 (5d) | `vagrant provision soc`(등록 비밀번호) → `vagrant up rocky --provision`(셸 프로비저너 `install-wazuh-agent.sh`) → Kali에서 `attack-ssh-bruteforce.sh` → SOC에서 `verify-agents.sh` (7/7) | **SOC를 먼저** 프로비저닝해야 한다(비밀번호 파일이 없으면 타깃 프로비저닝이 멈춤). 타깃은 패키지 설치에 인터넷(NAT)이 필요하다. Rocky 설치 3.8분 |
 
 ## B. 학생 노트북마다 달라지는 값 (자동 감지 또는 입력 필요)
 
@@ -180,6 +181,12 @@
 - **원인:** Vagrantfile은 프로필 줄을 **stderr**로 출력한다. stdout으로 내면 `vagrant ssh-config` 같은 기계용 출력이 깨지기 때문이다. Windows PowerShell 5.1은 `2>&1`로 합친 네이티브 프로그램의 stderr 줄을 ErrorRecord로 감싸서 오류처럼 보여 준다.
 - **해결:** 리디렉션하지 않으면 그냥 한 줄로 보인다. 로그를 남길 때는 `vagrant ... 2>&1 | ForEach-Object { "$_" }`로 문자열로 바꾼다. setup.ps1도 이 방식으로 쓴다.
 - **같은 날 재발한 TS-002:** `vagrant ssh -c '... --format "{{.Name}}"'`에서 안쪽 큰따옴표 때문에 또 깨졌다. 큰따옴표가 필요한 명령은 `scripts/guest/*.sh` 파일로 만든다(`check-tenzir-gone.sh`, `soc-mem.sh`).
+- **5d에서 또 재발:** Rocky에서 awk의 `{print}`가 들어간 명령이 깨졌다. 타깃에는 공유 폴더가 없으므로 `vagrant upload ../scripts/guest/agent-mem.sh /tmp/agent-mem.sh rocky`로 올려서 실행했다. **원클릭 규칙: VM 안에서 따옴표가 두 겹 이상 필요한 명령은 모두 스크립트 파일로 만든다.**
+
+### TS-022 검증 검사가 "빈 값 = 빈 값"으로 통과할 수 있었음
+- **발견:** `verify-agents.sh`의 "에이전트 버전 = 매니저 버전" 검사가 PASS로 나왔다. 그런데 두 값을 각각 명령 치환으로 구해서 비교하는 방식이라, 두 명령이 모두 실패해 빈 문자열이 나와도 같다고 판정된다.
+- **해결:** 두 값을 먼저 변수에 담아 출력하고(`v4.14.11 / v4.14.11`), 비교 전에 `[ -n "$AGT_V" ]`로 비어 있지 않은지 확인하도록 고쳤다.
+- **교훈:** PASS 판정만 보지 말고, 비교한 실제 값을 출력에 남긴다. 그래야 증거 화면만 보고도 검사가 제대로였는지 알 수 있다.
 
 ---
 
@@ -198,6 +205,11 @@
 | 서비스 포트는 실습망 IP에만 바인딩 | NAT(관리망) 쪽에는 열지 않는다. OpenSearch 9200은 어디에도 노출하지 않는다 |
 | 비밀번호는 첫 실행 때 무작위 생성 → `soc/secrets/` | 학생마다 다른 비밀번호. 기본 비밀번호(SecretPassword 등)를 쓰지 않는다. git에서 제외 |
 | bcrypt 해시는 Wazuh 인덱서 이미지의 `hash.sh`로 생성하고 파일로 보관 | 호환성이 보장되고, 재실행할 때 해시가 바뀌지 않는다(멱등성) |
+| 타깃 에이전트는 셸 프로비저너로 설치 (Ansible 아님) | 타깃 VM에 Ansible을 설치하지 않아도 된다(Rocky 8은 Python 3.11이 필요하고, lite에서는 1GB뿐). 스크립트 하나로 rpm과 deb를 모두 처리한다 (사용자 결정) |
+| 에이전트 등록에 비밀번호 사용 | upstream은 누구나 등록할 수 있다. 공격자 VM(Kali)이 같은 망에 있으므로 가짜 에이전트 등록을 막는다 (사용자 결정) |
+| 타깃 VM에는 `/vagrant` 공유를 붙이지 않음 | 타깃은 실습에서 공격당하는 VM이다. 공유 폴더가 있으면 `soc/secrets` 전체가 노출된다. 등록 비밀번호만 호스트가 환경변수로 넘긴다 |
+| 에이전트는 타깃에만 (Kali 제외) | Kali는 공격자다. 모니터링하면 잡음이 늘고 메모리를 더 쓴다 (사용자 결정) |
+| 에이전트 버전 = 매니저 버전, 업그레이드 차단 | 에이전트가 매니저보다 새 버전이면 연결되지 않는다. rpm은 저장소를 끄고, deb는 `apt-mark hold` |
 
 ---
 

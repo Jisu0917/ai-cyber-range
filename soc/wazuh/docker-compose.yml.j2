@@ -48,6 +48,8 @@ services:
       - ./config/wazuh_indexer_ssl_certs/wazuh.manager.pem:/etc/ssl/filebeat.pem
       - ./config/wazuh_indexer_ssl_certs/wazuh.manager-key.pem:/etc/ssl/filebeat.key
       - ./config/wazuh_cluster/wazuh_manager.conf:/wazuh-config-mount/etc/ossec.conf
+      # 5d: agent enrollment password (generated, soc/secrets/wazuh_enroll_password)
+      - ./config/wazuh_cluster/authd.pass:/wazuh-config-mount/etc/authd.pass:ro
 
   wazuh.indexer:
     image: wazuh/wazuh-indexer:{{ wazuh_version }}
