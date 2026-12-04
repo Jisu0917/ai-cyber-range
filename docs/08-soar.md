@@ -13,7 +13,7 @@ SSH 무차별 대입 공격이 탐지되면, 담당자에게 차단 여부를 �
 3. **Shuffle 워크플로**: 경보의 출발지 IP를 ML API `/report`에 보낸다.
 4. **ML 보고서**: 최근 5분 특징으로 공격 확률과 한국어 보고서·권고를 만든다.
 5. **사람 승인(User Input)**: 보고서를 보여 주고 차단 여부를 묻는다. 워크플로는 여기서 멈춘다.
-6. **승인하면**: Wazuh API로 토큰을 받아 Active Response `firewalld-drop`을 그 경보를 올린 에이전트에 실행한다 → 타깃 방화벽이 공격자 IP를 드롭.
+6. **승인하면**: Wazuh API로 토큰을 받고, 그 에이전트의 OS를 조회해(`os.platform`) Active Response 명령을 고른다 → **리눅스는 `firewalld-drop`, Windows는 `netsh`** → 그 경보를 올린 에이전트에서 공격자 IP를 드롭.
 
 ```
 Kali ──SSH 공격──> Rocky(에이전트 001)
@@ -81,9 +81,23 @@ vagrant ssh rocky -c 'sudo bash /tmp/check-block.sh unblock 192.168.3.20'
 - `soar` 역할은 워크플로가 이미 있으면 다시 만들지 않고(`import` changed=false), 연동 블록이 이미 있으면 매니저를 재생성하지 않는다. 두 번째 `vagrant provision soc`는 soar에서 changed=0.
 - 워크플로 정의는 코드(`shuffle-soar.py`)에 있고, API 키·비밀번호는 `soc/secrets`에서 읽는다. 저장소에 워크플로 JSON을 따로 두지 않는다.
 
+## OS별 차단 분기 (시나리오 A·B 공용)
+
+승인 후 워크플로는 Wazuh API로 그 에이전트의 `os.platform`을 조회하고, 조건부 분기로 명령을 고른다.
+
+| OS (`os.platform`) | Active Response | 비고 |
+|---|---|---|
+| `windows` | `!netsh` (netsh.exe) | 시나리오 B (Windows Server 2008 R2, range-win) |
+| 그 외 (`rocky`, `ubuntu` 등) | `!firewalld-drop` | 시나리오 A (Rocky 등) |
+
+- `netsh`·`firewalld-drop` 모두 Wazuh 매니저 기본 `ossec.conf`에 이미 정의된 명령이라, 매니저 설정을 따로 바꾸지 않는다. netsh.exe AR 바이너리는 Windows 에이전트에 기본 포함된다.
+- 분기는 Shuffle 브랜치 조건(`os.platform` equals/does not equal `windows`)으로 한다. 조건이 틀린 쪽 노드는 SKIPPED가 된다.
+- 리눅스 분기는 Rocky 에이전트(`os.platform=rocky`)로 검증했다: `wazuh_block_win` SKIPPED, `wazuh_block_linux` 실행(firewalld-drop). Windows 분기는 win 에이전트가 올라온 뒤 시나리오 B에서 검증한다.
+- 워크플로 정의를 바꿀 때는 `shuffle-soar.py`의 `WF_VERSION`을 올린다. `import`가 기존 워크플로의 설명에서 그 표시를 못 찾으면 **웹훅 ID를 유지한 채** 정의를 갱신한다(매니저 연동 hook_url 그대로). 표시가 있으면 changed=false.
+
 ## 설계 메모
 
 - **승인은 사람만**: User Input 트리거로 워크플로를 멈춘다. ML은 권고만 하고 차단은 승인 뒤에만 실행된다(사용자 결정).
 - **차단 대상 = 경보를 올린 에이전트**: `agents_list`에 경보의 `agent.id`를 넣어, 공격을 실제로 본 타깃에서만 막는다.
-- **firewalld-drop**: Rocky는 firewalld가 떠 있어 Wazuh 기본 AR `firewalld-drop`을 쓴다. iptables 직접 조작이 아니라 rich rule로 드롭한다.
+- **OS별 명령**: 리눅스는 `firewalld-drop`(rich rule 드롭), Windows는 `netsh`. 경보 에이전트의 `os.platform`으로 자동 선택한다.
 - 관련 문제 해결: TS-024(Shuffle 키 UUID), TS-025(swarm 워커), TS-026(매니저 force-recreate) — [automation-notes.md](automation-notes.md) 참고.

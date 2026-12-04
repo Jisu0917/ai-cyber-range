@@ -22,6 +22,9 @@ import uuid
 LAB_IP = "192.168.3.10"
 SHUFFLE = f"http://{LAB_IP}:5001"
 WF_NAME = "range-auto-block (Wazuh -> ML -> approval -> Active Response)"
+# Bump when build_workflow() changes: import updates an existing workflow whose description
+# lacks this marker (and reuses its webhook id so the ossec.conf hook_url stays valid).
+WF_VERSION = "v2-os-branch"
 SECRETS = "/vagrant/soc/secrets"
 
 
@@ -53,16 +56,28 @@ def p(name, value):
     return {"name": name, "value": value, "variant": "STATIC_VALUE"}
 
 
-def build_workflow() -> dict:
+def build_workflow(hook_id: str | None = None) -> dict:
     http = app_id("http", "1.4.0")
-    ids = {k: str(uuid.uuid4()) for k in ("hook", "ml", "approval", "auth", "block")}
+    ids = {k: str(uuid.uuid4()) for k in ("hook", "ml", "approval", "auth", "agent_os", "block_win", "block_lin")}
+    if hook_id:
+        ids["hook"] = hook_id  # keep the webhook id so the ossec.conf hook_url stays valid
     ml_key = secret("ml_api_key")
     wazuh_pw = secret("wazuh_api_password", ".Aa9")
+    ar_url = f"https://{LAB_IP}:55000/active-response?agents_list=$exec.all_fields.agent.id"
+    # Wazuh API os.platform: "windows" on the Windows agent, otherwise a Linux id ("rocky", "ubuntu").
+    os_path = "$agent_os.body.data.affected_items.0.os.platform"
 
-    def http_action(aid, label, method, params, x):
+    def http_action(aid, label, method, params, x, y=200):
         return {"app_name": "http", "app_version": "1.4.0", "app_id": http, "id": aid, "name": method,
                 "label": label, "environment": "Shuffle", "is_valid": True, "isStartNode": aid == ids["ml"],
-                "parameters": params, "position": {"x": x, "y": 200}}
+                "parameters": params, "position": {"x": x, "y": y}}
+
+    def block_action(aid, label, command, y):
+        return http_action(aid, label, "PUT", [
+            p("url", ar_url),
+            p("headers", "Authorization: Bearer $wazuh_auth.body\nContent-Type: application/json"),
+            p("body", '{"command": "!' + command + '", "alert": {"data": {"srcip": "$exec.all_fields.data.srcip"}}}'),
+            p("verify", "false")], 1000, y)
 
     actions = [
         http_action(ids["ml"], "ml_report", "POST", [
@@ -73,11 +88,14 @@ def build_workflow() -> dict:
         http_action(ids["auth"], "wazuh_auth", "POST", [
             p("url", f"https://{LAB_IP}:55000/security/user/authenticate?raw=true"),
             p("username", "wazuh-wui"), p("password", wazuh_pw), p("verify", "false")], 600),
-        http_action(ids["block"], "wazuh_block", "PUT", [
-            p("url", f"https://{LAB_IP}:55000/active-response?agents_list=$exec.all_fields.agent.id"),
-            p("headers", "Authorization: Bearer $wazuh_auth.body\nContent-Type: application/json"),
-            p("body", '{"command": "!firewalld-drop", "alert": {"data": {"srcip": "$exec.all_fields.data.srcip"}}}'),
+        # Which OS is the agent that saw the attack? Decides the Active Response command below.
+        http_action(ids["agent_os"], "agent_os", "GET", [
+            p("url", f"https://{LAB_IP}:55000/agents?agents_list=$exec.all_fields.agent.id&select=os.platform"),
+            p("headers", "Authorization: Bearer $wazuh_auth.body"),
             p("verify", "false")], 800),
+        # Windows -> netsh.exe AR (default command on the manager); Linux -> firewalld-drop.
+        block_action(ids["block_win"], "wazuh_block_win", "netsh", 80),
+        block_action(ids["block_lin"], "wazuh_block_linux", "firewalld-drop", 320),
     ]
     triggers = [
         {"app_name": "Webhook", "app_version": "1.0.0", "id": ids["hook"], "name": "Webhook",
@@ -89,15 +107,27 @@ def build_workflow() -> dict:
                         p("type", ""), p("email", ""), p("sms", ""), p("subflow", ""), p("subflow_failure", "")],
          "position": {"x": 400, "y": 200}},
     ]
-    branch = lambda s, d: {"id": str(uuid.uuid4()), "source_id": s, "destination_id": d}
+
+    def branch(s, d, cond_op=None, left=None, right=None):
+        b = {"id": str(uuid.uuid4()), "source_id": s, "destination_id": d}
+        if cond_op:
+            b["conditions"] = [{"source": p("source", left), "destination": p("destination", right),
+                                "condition": p("condition", cond_op)}]
+        return b
+
     return {
         "name": WF_NAME,
-        "description": "Wazuh level>=10 SSH brute-force alert -> ML API report -> human approval -> "
-                       "Wazuh Active Response (firewalld-drop) on the agent that saw the attack",
+        "description": f"[{WF_VERSION}] Wazuh level>=10 brute-force alert -> ML API report -> human approval "
+                       "-> OS-aware Wazuh Active Response (Windows: netsh, Linux: firewalld-drop) on the "
+                       "agent that saw the attack",
         "start": ids["ml"], "is_valid": True, "execution_environment": "onprem",
         "actions": actions, "triggers": triggers,
-        "branches": [branch(ids["hook"], ids["ml"]), branch(ids["ml"], ids["approval"]),
-                     branch(ids["approval"], ids["auth"]), branch(ids["auth"], ids["block"])],
+        "branches": [
+            branch(ids["hook"], ids["ml"]), branch(ids["ml"], ids["approval"]),
+            branch(ids["approval"], ids["auth"]), branch(ids["auth"], ids["agent_os"]),
+            branch(ids["agent_os"], ids["block_win"], "equals", os_path, "windows"),
+            branch(ids["agent_os"], ids["block_lin"], "does not equal", os_path, "windows"),
+        ],
     }
 
 
@@ -113,6 +143,14 @@ def cmd_import():
     wf = find_workflow()
     if wf is None:
         wf = api("POST", "/api/v1/workflows", build_workflow())
+        wf = api("GET", f"/api/v1/workflows/{wf['id']}")
+        changed = True
+    elif WF_VERSION not in (wf.get("description") or ""):
+        # Workflow exists but is an older definition: update it in place, keeping the webhook id.
+        old_hook = next(t for t in wf["triggers"] if t["trigger_type"] == "WEBHOOK")
+        new_def = build_workflow(hook_id=old_hook["id"])
+        new_def["id"] = wf["id"]
+        api("PUT", f"/api/v1/workflows/{wf['id']}", new_def)
         wf = api("GET", f"/api/v1/workflows/{wf['id']}")
         changed = True
     hook = next(t for t in wf["triggers"] if t["trigger_type"] == "WEBHOOK")
