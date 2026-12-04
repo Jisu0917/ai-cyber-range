@@ -1,4 +1,5 @@
 ---
-# Wazuh rules that start the approval workflow: sshd brute force / multiple auth failures (5712,
-# 5720, 5763) and PAM multiple failed logins (5551). All level 10.
-soar_rule_ids: "5712,5720,5763,5551"
+# Wazuh rules that start the approval workflow (all level 10):
+#   Linux   - sshd brute force / multiple auth failures (5712, 5720, 5763), PAM multiple fails (5551)
+#   Windows - Multiple Windows Logon Failures (60204), for RDP/SMB brute force in scenario B
+soar_rule_ids: "5712,5720,5763,5551,60204"
