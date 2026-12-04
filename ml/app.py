@@ -46,17 +46,26 @@ def require_key(x_api_key: str = Header(default="")):
 
 class ScoreIn(BaseModel):
     srcip: str | None = None
+    # Windows alerts carry the attacker IP in data.win.eventdata.ipAddress, not data.srcip.
+    # Shuffle passes both; the effective IP is srcip or (if empty) winip.
+    winip: str | None = None
     alerts: list[dict] | None = None
     minutes: float = Field(default=BUNDLE["window_min"], gt=0, le=60)
 
 
 def fetch_alerts(srcip: str, minutes: float) -> list[dict]:
     since = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    # Match the IP in either the Linux field (data.srcip) or the Windows field
+    # (data.win.eventdata.ipAddress), so one query covers both scenarios.
     q = {"size": 1000, "sort": [{"timestamp": "desc"}],
          "_source": ["timestamp", "rule.id", "rule.level", "rule.groups", "rule.description",
-                     "data.srcip", "data.srcuser", "data.dstuser", "agent.name"],
-         "query": {"bool": {"filter": [{"term": {"data.srcip": srcip}},
-                                       {"range": {"timestamp": {"gte": since}}}]}}}
+                     "data.srcip", "data.srcuser", "data.dstuser", "agent.name",
+                     "data.win.eventdata.ipAddress", "data.win.eventdata.targetUserName",
+                     "data.win.eventdata.subjectUserName"],
+         "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": since}}}],
+                            "should": [{"term": {"data.srcip": srcip}},
+                                       {"term": {"data.win.eventdata.ipAddress": srcip}}],
+                            "minimum_should_match": 1}}}
     req = urllib.request.Request(f"{INDEXER_URL}/wazuh-alerts-*/_search", data=json.dumps(q).encode(),
                                  headers={"Content-Type": "application/json", "Authorization": INDEXER_AUTH})
     try:
@@ -68,19 +77,20 @@ def fetch_alerts(srcip: str, minutes: float) -> list[dict]:
 
 
 def score(body: ScoreIn) -> dict:
-    if body.alerts is None and not body.srcip:
-        raise HTTPException(status_code=422, detail="give srcip or alerts")
-    if body.srcip:
+    effective_ip = body.srcip or body.winip  # Windows: srcip is empty, winip holds the attacker IP
+    if body.alerts is None and not effective_ip:
+        raise HTTPException(status_code=422, detail="give srcip (or winip) or alerts")
+    if effective_ip:
         try:
-            ip_address(body.srcip)
+            ip_address(effective_ip)
         except ValueError as e:
-            raise HTTPException(status_code=422, detail="srcip is not an IP address") from e
-    alerts = body.alerts if body.alerts is not None else fetch_alerts(body.srcip, body.minutes)
+            raise HTTPException(status_code=422, detail="srcip/winip is not an IP address") from e
+    alerts = body.alerts if body.alerts is not None else fetch_alerts(effective_ip, body.minutes)
     feat = extract(alerts, body.minutes)
     proba = float(MODEL.predict_proba([vector(feat)])[0][1]) if feat["n_alerts"] else 0.0
     agents = sorted({a.get("agent", {}).get("name") for a in alerts if a.get("agent")} - {None})
     return {
-        "srcip": body.srcip, "window_min": body.minutes, "alerts_used": len(alerts), "agents": agents,
+        "srcip": effective_ip, "window_min": body.minutes, "alerts_used": len(alerts), "agents": agents,
         "features": feat, "attack_probability": round(proba, 4), "threshold": THRESHOLD,
         "verdict": "attack" if proba >= THRESHOLD else "normal",
         "model": {"type": type(MODEL).__name__, "data": METRICS["data"], "f1_attack": METRICS["f1_attack"]},
@@ -100,7 +110,7 @@ def report_text(s: dict) -> str:
         f"(공격 확률 {s['attack_probability']:.2f}, 기준 {s['threshold']:.2f})",
     ]
     if s["verdict"] == "attack":
-        lines.append(f"- 권고: 담당자 승인 후 Active Response(firewall-drop)로 {src} 차단")
+        lines.append(f"- 권고: 담당자 승인 후 Active Response(리눅스 firewalld-drop / Windows netsh)로 {src} 차단")
         if f["n_auth_success"]:
             lines.append("- 주의: 로그인 성공 기록이 있다. 계정 탈취 여부를 먼저 확인할 것")
     else:

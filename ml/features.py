@@ -48,8 +48,11 @@ def extract(alerts: list[dict], window_min: float) -> dict:
             success += 1
         if rid in INVALID_USER_RULES:
             invalid += 1
-        user = _get(a, "data.srcuser") or _get(a, "data.dstuser")
-        if user:
+        # Linux: data.srcuser/dstuser; Windows: data.win.eventdata.targetUserName/subjectUserName.
+        user = (_get(a, "data.srcuser") or _get(a, "data.dstuser")
+                or _get(a, "data.win.eventdata.targetUserName")
+                or _get(a, "data.win.eventdata.subjectUserName"))
+        if user and user not in ("-", "ANONYMOUS LOGON"):
             users.add(str(user))
     return {
         "n_alerts": n,

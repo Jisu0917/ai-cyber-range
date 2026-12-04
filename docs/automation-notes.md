@@ -25,7 +25,7 @@
 | 14 | 프로필 선택 (lite/standard) | `$env:RANGE_PROFILE='lite'` → `vagrant up soc --provision` (켜져 있으면 `vagrant reload soc --provision`). Vagrantfile이 VM 메모리를 고르고 `range_profile`을 Ansible에 넘긴다 → `vars/profile-<이름>.yml` | setup.ps1이 호스트 RAM으로 추천(16GB → lite, 24GB 이상 → standard), 사용자가 강제 지정 가능. 새 PowerShell 창마다 다시 지정해야 하므로 setup.ps1이 매번 설정한다. 상세: [06-profiles.md](06-profiles.md) |
 | 15 | Wazuh 에이전트 (5d) | `vagrant provision soc`(등록 비밀번호) → `vagrant up rocky --provision`(셸 프로비저너 `install-wazuh-agent.sh`) → Kali에서 `attack-ssh-bruteforce.sh` → SOC에서 `verify-agents.sh` (7/7) | **SOC를 먼저** 프로비저닝해야 한다(비밀번호 파일이 없으면 타깃 프로비저닝이 멈춤). 타깃은 패키지 설치에 인터넷(NAT)이 필요하다. Rocky 설치 3.8분 |
 | 16 | ML API (7) | `vagrant provision soc` (ml_api 역할: `ml/` 복사 → `docker compose build`로 모델 학습 → `up -d` → `/health` 대기) → `verify-ml.sh` (9/9) | 이미지를 처음 빌드할 때 PyPI에서 패키지를 받는다(약 1~2분, 인터넷 필요). 오프라인 묶음에는 `range/ml-api:1.0.0` 이미지를 넣는다. 상세: [07-ml-api.md](07-ml-api.md) |
-| 17 | SOAR 연동 (8) | `vagrant provision soc` (soar 역할: `shuffle-soar.py import`로 워크플로+웹훅 생성 → 매니저 conf에 Shuffle `<integration>` 추가 → 바뀌면 매니저 **force-recreate**). 공격 후 `soar-approve.sh yes`로 승인 → Rocky에서 `check-block.sh`, Kali에서 `reach-test.sh` | Shuffle이 켜져 있어야 함. Wazuh 경보(레벨 10: 5712/5720/5763/5551) → Shuffle → ML 보고서 → 사람 승인 → Active Response. 승인 후 경보 에이전트의 `os.platform`으로 **리눅스=firewalld-drop / Windows=netsh** 자동 분기(둘 다 매니저 기본 명령). 워크플로를 바꿀 때는 `WF_VERSION`을 올리면 `import`가 웹훅 ID를 유지한 채 갱신한다. 승인은 사람만 한다(사용자 결정). 상세: [08-soar.md](08-soar.md) |
+| 17 | SOAR 연동 (8) | `vagrant provision soc` (soar 역할: `shuffle-soar.py import`로 워크플로+웹훅 생성 → 매니저 conf에 Shuffle `<integration>` 추가 → 바뀌면 매니저 **force-recreate**). 공격 후 `soar-approve.sh yes`로 승인 → Rocky에서 `check-block.sh`, Kali에서 `reach-test.sh` | Shuffle이 켜져 있어야 함. Wazuh 경보(레벨 10: 리눅스 5712/5720/5763/5551, Windows **60204**) → Shuffle → ML 보고서 → 사람 승인 → Active Response. 승인 후 경보 에이전트 OS로 **리눅스=firewalld-drop / Windows=netsh** 자동 분기(둘 다 매니저 기본 명령). 분기 조건과 Windows 경보 IP(`data.win.eventdata.ipAddress`) 주의점은 TS-027 참고. 시나리오 A(Rocky SSH)·B(Windows SMB) 양쪽 검증 완료. 워크플로를 바꿀 때는 `WF_VERSION`을 올리면 `import`가 웹훅 ID를 유지한 채 갱신한다. 승인은 사람만 한다(사용자 결정). 상세: [08-soar.md](08-soar.md) |
 
 ## B. 학생 노트북마다 달라지는 값 (자동 감지 또는 입력 필요)
 
@@ -225,6 +225,15 @@
 - **원인:** 매니저는 마운트된 `/wazuh-config-mount/etc/ossec.conf`를 **엔트리포인트가 실행될 때만** `/var/ossec/etc/ossec.conf`로 복사한다. `docker compose restart`는 프로세스만 재시작할 뿐 엔트리포인트의 복사를 다시 하지 않는다.
 - **해결:** soar 역할에서 `docker compose up -d --force-recreate wazuh.manager`로 바꿨다(연동 블록이 바뀐 경우에만). 재생성 후 컨테이너 안 블록 1개, `wazuh-integratord: Enabling integration for: 'shuffle'`를 확인했다.
 - **참고:** wazuh 역할의 등록 비밀번호용 restart는 첫 프로비저닝에서 `up`이 컨테이너를 새로 만들 때(=엔트리포인트 복사됨) 외에는 돌지 않으므로 이 문제에 걸리지 않는다.
+
+### TS-027 OS별 차단 분기 — Shuffle 브랜치 조건 제약과 Windows 경보 IP
+- **발견:** 승인 후 OS별로 Active Response를 고르려 했는데(리눅스 firewalld-drop / Windows netsh), 처음엔 Windows 공격도 firewalld-drop로 잘못 흘러갔고, 차단 명령의 공격자 IP가 비어 있었다.
+- **원인 1(분기):** Shuffle 브랜치 조건에서 `os.platform` 배열에 `.0.` 인덱스를 쓰면 값을 못 잡아 `equals windows`가 항상 거짓이 됐다. `does not contain` 연산자는 동작하지 않고, 한 브랜치에 OR로 여러 조건을 넣어도 Shuffle이 하나만 남긴다(고유 id를 줘도 마찬가지).
+- **원인 2(IP):** Windows 4625 경보에는 `data.srcip`가 없다. 공격자 IP는 `data.win.eventdata.ipAddress`에 있다. 그래서 ML 집계·netsh 차단이 빈 IP를 받았다.
+- **해결(분기):** 각 브랜치에 서로 겹치지 않는 필드로 `contains` 한 개씩만 쓴다 — Windows는 `...affected_items.#.os.platform` contains `windows`, 리눅스는 `...affected_items.#.os.uname` contains `Linux`(배열 전체는 `.#.`로 접근). 리눅스 `os.uname`은 `Linux |range-rocky |...` 형식이라 안정적이다.
+- **해결(IP):** ML API(`score`)와 워크플로가 `data.srcip`와 `data.win.eventdata.ipAddress`를 둘 다 받아 쓰도록 했다(`effective_ip = srcip or winip`, 인덱서 질의도 두 필드 should). `features.py`의 사용자 추출도 `data.win.eventdata.targetUserName`을 읽는다.
+- **검증:** 에이전트 002(Windows) → block_win(netsh, error 0), 에이전트 001(Rocky) → block_linux(firewalld-drop). 반대쪽 노드는 각각 SKIPPED. 워크플로 정의를 바꾸면 `WF_VERSION`을 올려 `import`가 웹훅 ID 유지한 채 갱신한다.
+- **참고:** `netsh`·`firewalld-drop` 둘 다 매니저 기본 `ossec.conf`에 이미 있는 명령이라 매니저 설정 변경이 필요 없다. netsh.exe AR 바이너리는 Windows 에이전트에 기본 포함된다.
 
 ---
 

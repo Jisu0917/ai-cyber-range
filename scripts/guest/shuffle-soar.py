@@ -24,7 +24,7 @@ SHUFFLE = f"http://{LAB_IP}:5001"
 WF_NAME = "range-auto-block (Wazuh -> ML -> approval -> Active Response)"
 # Bump when build_workflow() changes: import updates an existing workflow whose description
 # lacks this marker (and reuses its webhook id so the ossec.conf hook_url stays valid).
-WF_VERSION = "v2-os-branch"
+WF_VERSION = "v7-uname-branch"
 SECRETS = "/vagrant/soc/secrets"
 
 
@@ -65,37 +65,44 @@ def build_workflow(hook_id: str | None = None) -> dict:
     wazuh_pw = secret("wazuh_api_password", ".Aa9")
     ar_url = f"https://{LAB_IP}:55000/active-response?agents_list=$exec.all_fields.agent.id"
     # Wazuh API os.platform: "windows" on the Windows agent, otherwise a Linux id ("rocky", "ubuntu").
-    os_path = "$agent_os.body.data.affected_items.0.os.platform"
+    # Use the list path (.#.) + contains: Shuffle branch conditions did not resolve a .0. index (it
+    # came back empty, so an "equals" test always failed and everything routed to the Linux branch).
+    os_path = "$agent_os.body.data.affected_items.#.os.platform"
+    uname_path = "$agent_os.body.data.affected_items.#.os.uname"
+    # Attacker IP: Linux alerts use data.srcip; Windows (4625) uses data.win.eventdata.ipAddress.
+    lin_ip = "$exec.all_fields.data.srcip"
+    win_ip = "$exec.all_fields.data.win.eventdata.ipAddress"
 
     def http_action(aid, label, method, params, x, y=200):
         return {"app_name": "http", "app_version": "1.4.0", "app_id": http, "id": aid, "name": method,
                 "label": label, "environment": "Shuffle", "is_valid": True, "isStartNode": aid == ids["ml"],
                 "parameters": params, "position": {"x": x, "y": y}}
 
-    def block_action(aid, label, command, y):
+    def block_action(aid, label, command, srcip, y):
         return http_action(aid, label, "PUT", [
             p("url", ar_url),
             p("headers", "Authorization: Bearer $wazuh_auth.body\nContent-Type: application/json"),
-            p("body", '{"command": "!' + command + '", "alert": {"data": {"srcip": "$exec.all_fields.data.srcip"}}}'),
+            p("body", '{"command": "!' + command + '", "alert": {"data": {"srcip": "' + srcip + '"}}}'),
             p("verify", "false")], 1000, y)
 
     actions = [
         http_action(ids["ml"], "ml_report", "POST", [
             p("url", f"http://{LAB_IP}:8000/report"),
             p("headers", f"X-API-Key: {ml_key}\nContent-Type: application/json"),
-            p("body", '{"srcip": "$exec.all_fields.data.srcip", "minutes": 5}'),
+            p("body", '{"srcip": "' + lin_ip + '", "winip": "' + win_ip + '", "minutes": 5}'),
             p("verify", "false")], 200),
         http_action(ids["auth"], "wazuh_auth", "POST", [
             p("url", f"https://{LAB_IP}:55000/security/user/authenticate?raw=true"),
             p("username", "wazuh-wui"), p("password", wazuh_pw), p("verify", "false")], 600),
         # Which OS is the agent that saw the attack? Decides the Active Response command below.
         http_action(ids["agent_os"], "agent_os", "GET", [
-            p("url", f"https://{LAB_IP}:55000/agents?agents_list=$exec.all_fields.agent.id&select=os.platform"),
+            p("url", f"https://{LAB_IP}:55000/agents?agents_list=$exec.all_fields.agent.id&select=os.platform,os.uname"),
             p("headers", "Authorization: Bearer $wazuh_auth.body"),
             p("verify", "false")], 800),
         # Windows -> netsh.exe AR (default command on the manager); Linux -> firewalld-drop.
-        block_action(ids["block_win"], "wazuh_block_win", "netsh", 80),
-        block_action(ids["block_lin"], "wazuh_block_linux", "firewalld-drop", 320),
+        # Each uses the attacker IP from its own alert shape.
+        block_action(ids["block_win"], "wazuh_block_win", "netsh", win_ip, 80),
+        block_action(ids["block_lin"], "wazuh_block_linux", "firewalld-drop", lin_ip, 320),
     ]
     triggers = [
         {"app_name": "Webhook", "app_version": "1.0.0", "id": ids["hook"], "name": "Webhook",
@@ -108,12 +115,22 @@ def build_workflow(hook_id: str | None = None) -> dict:
          "position": {"x": 400, "y": 200}},
     ]
 
-    def branch(s, d, cond_op=None, left=None, right=None):
+    def cond(op, left, right):
+        # Each condition needs its own id, or Shuffle collapses a branch's list down to one.
+        return {"id": str(uuid.uuid4()), "source": p("source", left),
+                "destination": p("destination", right), "condition": p("condition", op)}
+
+    def branch(s, d, conds=None):
+        # Shuffle runs a branch when AT LEAST ONE of its conditions is true (OR).
         b = {"id": str(uuid.uuid4()), "source_id": s, "destination_id": d}
-        if cond_op:
-            b["conditions"] = [{"source": p("source", left), "destination": p("destination", right),
-                                "condition": p("condition", cond_op)}]
+        if conds:
+            b["conditions"] = conds
         return b
+
+    # Shuffle branch conditions proved finicky: "does not contain" never matched, and a branch
+    # keeps only ONE condition. So use a single "contains" per branch on mutually exclusive fields:
+    #   Windows -> os.platform contains "windows";  Linux -> os.uname contains "Linux" (e.g.
+    #   "Linux |range-rocky |4.18...."). A Windows uname has no "Linux", a Linux platform no "windows".
 
     return {
         "name": WF_NAME,
@@ -125,8 +142,8 @@ def build_workflow(hook_id: str | None = None) -> dict:
         "branches": [
             branch(ids["hook"], ids["ml"]), branch(ids["ml"], ids["approval"]),
             branch(ids["approval"], ids["auth"]), branch(ids["auth"], ids["agent_os"]),
-            branch(ids["agent_os"], ids["block_win"], "equals", os_path, "windows"),
-            branch(ids["agent_os"], ids["block_lin"], "does not equal", os_path, "windows"),
+            branch(ids["agent_os"], ids["block_win"], [cond("contains", os_path, "windows")]),
+            branch(ids["agent_os"], ids["block_lin"], [cond("contains", uname_path, "Linux")]),
         ],
     }
 
@@ -184,12 +201,15 @@ def cmd_pending():
         rows += 1
         print(f"execution {ex['execution_id']}  status=WAITING  started={ex.get('started_at')}")
         ml = result_of(ex, "ml_report")
-        try:
-            report = json.loads(json.loads(ml["result"])["body"])["report"] if ml else "(no ML result)"
-        except Exception:  # noqa: BLE001
-            body = json.loads(ml["result"]).get("body") if ml else None
-            report = body.get("report") if isinstance(body, dict) else str(body)[:500]
-        print("  " + report.replace("\n", "\n  "))
+        report = None
+        if ml:
+            try:
+                body = json.loads(ml["result"]).get("body")
+                body = json.loads(body) if isinstance(body, str) else body
+                report = body.get("report") if isinstance(body, dict) else str(body)
+            except Exception:  # noqa: BLE001
+                report = str(ml.get("result"))[:500]
+        print("  " + (report or "(no ML report)").replace("\n", "\n  "))
     if not rows:
         print("no executions waiting for approval")
 
