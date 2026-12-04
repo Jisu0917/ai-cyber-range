@@ -4,3 +4,6 @@
 *.j2 text eol=lf
 *.ps1 text eol=crlf
 Vagrantfile text eol=lf
+*.py text eol=lf
+Dockerfile text eol=lf
+requirements.txt text eol=lf
