@@ -3,7 +3,7 @@
 #   vagrant up soc --provision      (or: vagrant provision soc)
 # Profile: RANGE_PROFILE=standard|lite on the host -> extra var range_profile -> vars/profile-*.yml
 # Only ansible.builtin modules are used (no external collections) for reproducibility.
-- name: SOC - base, disk, docker, wazuh, shuffle, ml_api
+- name: SOC - base, disk, docker, wazuh, shuffle, ml_api, soar
   hosts: all
   become: true
   vars_files:
@@ -20,3 +20,4 @@
     - wazuh
     - shuffle
     - ml_api
+    - soar

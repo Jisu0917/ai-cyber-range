@@ -81,7 +81,9 @@ services:
       - SHUFFLE_PASS_APP_PROXY=TRUE
       - SHUFFLE_STATS_DISABLED=true
       - SHUFFLE_LOGS_DISABLED=true
-      - SHUFFLE_SWARM_CONFIG=run
+      # TS-025: upstream sets SHUFFLE_SWARM_CONFIG=run, which deploys workers as a Docker Swarm
+      # service. The SOC is not a swarm node, so no worker ever started and executions hung in
+      # EXECUTING. Unset = classic mode: orborus starts one worker container per execution.
       - CLEANUP=false
       - SHUFFLE_WORKER_IMAGE=ghcr.io/shuffle/shuffle-worker:{{ shuffle_version }}
       # TS-020: without these, orborus enables "pipelines" by default: it pulls the unpinned

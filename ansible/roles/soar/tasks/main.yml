@@ -1,0 +1,59 @@
+---
+# Stage 8: Wazuh -> Shuffle -> ML report -> human approval -> Wazuh Active Response.
+# Needs Shuffle (shuffle_enabled) and the ML API. The workflow is created through the Shuffle
+# API by scripts/guest/shuffle-soar.py (idempotent: looks the workflow up by name first).
+- name: SOAR (needs Shuffle)
+  when: shuffle_enabled | default(true)
+  block:
+    - name: Import the auto-block workflow and start its webhook
+      ansible.builtin.command: python3 /vagrant/scripts/guest/shuffle-soar.py import
+      register: soar_import
+      changed_when: (soar_import.stdout | from_json).changed
+
+    - name: Webhook URL
+      ansible.builtin.set_fact:
+        soar_hook_url: "{{ (soar_import.stdout | from_json).hook_url }}"
+
+    # Wazuh accepts several <ossec_config> sections, so the block is a section of its own.
+    # The manager's built-in 'shuffle' integration posts the full alert (all_fields) as JSON.
+    # Only the SSH brute-force rules seen in stage 5d (level 10), so one attack opens only a
+    # few approval requests.
+    - name: Wazuh -> Shuffle integration
+      ansible.builtin.blockinfile:
+        path: "{{ wazuh_dir }}/config/wazuh_cluster/wazuh_manager.conf"
+        marker: "<!-- {mark} range SOAR: Wazuh -> Shuffle -->"
+        insertafter: EOF
+        block: |
+          <ossec_config>
+            <integration>
+              <name>shuffle</name>
+              <hook_url>{{ soar_hook_url }}</hook_url>
+              <rule_id>{{ soar_rule_ids }}</rule_id>
+              <alert_format>json</alert_format>
+            </integration>
+          </ossec_config>
+      register: soar_integration
+
+    # The manager copies /wazuh-config-mount/etc/ossec.conf into /var/ossec only through its
+    # entrypoint, which a plain 'restart' does not re-run: recreate so the new <integration>
+    # reaches the running config and wazuh-integratord enables it (TS-026).
+    - name: Recreate the manager to load the integration
+      ansible.builtin.command: docker compose up -d --force-recreate wazuh.manager
+      args:
+        chdir: "{{ wazuh_dir }}"
+      when: soar_integration.changed
+
+    - name: Wait for the Wazuh API after the restart
+      ansible.builtin.uri:
+        url: "https://{{ lab_ip }}:55000/"
+        validate_certs: false
+        status_code: [200, 401]
+      register: wapi
+      until: wapi.status in [200, 401]
+      retries: 30
+      delay: 5
+      when: soar_integration.changed
+
+    - name: SOAR info
+      ansible.builtin.debug:
+        msg: "workflow={{ (soar_import.stdout | from_json).workflow_id }} rules={{ soar_rule_ids }} (approve: sudo python3 /vagrant/scripts/guest/shuffle-soar.py pending)"

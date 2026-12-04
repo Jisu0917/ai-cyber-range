@@ -25,6 +25,7 @@
 | 14 | 프로필 선택 (lite/standard) | `$env:RANGE_PROFILE='lite'` → `vagrant up soc --provision` (켜져 있으면 `vagrant reload soc --provision`). Vagrantfile이 VM 메모리를 고르고 `range_profile`을 Ansible에 넘긴다 → `vars/profile-<이름>.yml` | setup.ps1이 호스트 RAM으로 추천(16GB → lite, 24GB 이상 → standard), 사용자가 강제 지정 가능. 새 PowerShell 창마다 다시 지정해야 하므로 setup.ps1이 매번 설정한다. 상세: [06-profiles.md](06-profiles.md) |
 | 15 | Wazuh 에이전트 (5d) | `vagrant provision soc`(등록 비밀번호) → `vagrant up rocky --provision`(셸 프로비저너 `install-wazuh-agent.sh`) → Kali에서 `attack-ssh-bruteforce.sh` → SOC에서 `verify-agents.sh` (7/7) | **SOC를 먼저** 프로비저닝해야 한다(비밀번호 파일이 없으면 타깃 프로비저닝이 멈춤). 타깃은 패키지 설치에 인터넷(NAT)이 필요하다. Rocky 설치 3.8분 |
 | 16 | ML API (7) | `vagrant provision soc` (ml_api 역할: `ml/` 복사 → `docker compose build`로 모델 학습 → `up -d` → `/health` 대기) → `verify-ml.sh` (9/9) | 이미지를 처음 빌드할 때 PyPI에서 패키지를 받는다(약 1~2분, 인터넷 필요). 오프라인 묶음에는 `range/ml-api:1.0.0` 이미지를 넣는다. 상세: [07-ml-api.md](07-ml-api.md) |
+| 17 | SOAR 연동 (8) | `vagrant provision soc` (soar 역할: `shuffle-soar.py import`로 워크플로+웹훅 생성 → 매니저 conf에 Shuffle `<integration>` 추가 → 바뀌면 매니저 **force-recreate**). 공격 후 `soar-approve.sh yes`로 승인 → Rocky에서 `check-block.sh`, Kali에서 `reach-test.sh` | Shuffle이 켜져 있어야 함. Wazuh 경보(레벨 10: 5712/5720/5763/5551) → Shuffle → ML 보고서 → 사람 승인 → Active Response `firewalld-drop`. 승인은 사람만 한다(사용자 결정). 상세: [08-soar.md](08-soar.md) |
 
 ## B. 학생 노트북마다 달라지는 값 (자동 감지 또는 입력 필요)
 
@@ -207,6 +208,23 @@
   - 화면: `05-29` ~ `05-31`.
 - **노출 기간:** 5d(타깃 공유 해제)부터 이번 조치까지 같은 날 몇 시간이다. 그 사이 Rocky에 접근한 것은 이 작업의 SSH 공격(실패 32회)과 점검뿐이다. 실습망은 host-only로 격리돼 있다. `soc/secrets`의 비밀번호는 바꾸지 않았다. 바꾸려면 파일을 지우고 `vagrant provision soc`를 실행하면 되지만, 인증서·해시도 같이 다시 만들어야 하므로 별도로 판단한다.
 - **원클릭 반영:** 처음부터 이 Vagrantfile로 만든 VM은 공유 항목이 생기지 않는다. 기존 VM은 `vagrant reload <kali|rocky|ubuntu>`가 필요하다. **검증 규칙: 공유를 막았는지는 게스트 마운트가 아니라 게스트 root의 `vmware-hgfsclient` 결과로 확인한다.**
+
+### TS-024 Shuffle API 키가 36자(UUID)가 아니면 거부됨
+- **발견:** 저장해 둔 32자 hex 키로 Shuffle API를 부르니 `{"success": false}`가 돌아왔다. 백엔드 로그: `Apikey must be at least 36 characters long (UUID)`.
+- **원인:** Shuffle은 API 키를 UUID 형식(36자)으로만 받는다. 기본 키는 admin 사용자가 **처음 생성될 때 한 번만** 적용되므로, `.env`에 32자 키를 넣어도 그 키로 바뀌지 않는다.
+- **해결:** shuffle 역할에서 32자 hex를 8-4-4-4-12 형태로 만들어 쓰고, 그래도 거부되면 admin으로 1회 로그인 → `GET /api/v1/generateapikey`로 새 키를 받아 `soc/secrets/shuffle_api_key`에 저장하고 그 키를 쓴다. 역할이 키를 소문자로 저장하므로 스크립트도 소문자로 맞춘다(`tr A-F a-f` / `.lower()`).
+
+### TS-025 Shuffle 워크플로가 EXECUTING에서 멈춤 (워커가 뜨지 않음)
+- **발견:** 웹훅은 `{"success": true, execution_id}`를 돌려주는데 실행이 WAITING까지 가지 않고 EXECUTING에 머물렀다. orborus 로그: `This node is not a swarm manager`, `network shuffle_swarm_executions not found`, `Worker dispatch timeout`.
+- **원인:** upstream compose의 `SHUFFLE_SWARM_CONFIG=run`은 워커를 Docker Swarm 서비스로 띄운다. 이 SOC는 swarm 노드가 아니라서 워커가 생성되지 않았다.
+- **해결:** `soc/shuffle/docker-compose.yml.j2`에서 그 환경변수를 지웠다(=classic 모드). orborus가 실행마다 워커 컨테이너를 하나씩 띄운다. 조치 후 `worker-<exec>` 컨테이너가 뜨고 실행이 WAITING(승인 대기)까지 진행됐다.
+- **주의:** orborus를 새로 띄우면 이전 orborus의 리더 락이 풀릴 때까지 `Orborus UUID mismatch`가 몇 분간 나온다. 정상이며 곧 큐를 넘겨받는다.
+
+### TS-026 매니저를 restart만 하면 새 `<integration>`이 반영되지 않음
+- **발견:** soar 역할이 `wazuh_manager.conf`에 Shuffle 연동 블록을 넣고 `docker compose restart wazuh.manager`를 했는데, 공격해도 Shuffle로 경보가 오지 않았다. 컨테이너 안 `ossec.conf`에는 `<integration>`이 0개였고 `wazuh-integratord`는 `Remote integrations not configured`로 종료돼 있었다.
+- **원인:** 매니저는 마운트된 `/wazuh-config-mount/etc/ossec.conf`를 **엔트리포인트가 실행될 때만** `/var/ossec/etc/ossec.conf`로 복사한다. `docker compose restart`는 프로세스만 재시작할 뿐 엔트리포인트의 복사를 다시 하지 않는다.
+- **해결:** soar 역할에서 `docker compose up -d --force-recreate wazuh.manager`로 바꿨다(연동 블록이 바뀐 경우에만). 재생성 후 컨테이너 안 블록 1개, `wazuh-integratord: Enabling integration for: 'shuffle'`를 확인했다.
+- **참고:** wazuh 역할의 등록 비밀번호용 restart는 첫 프로비저닝에서 `up`이 컨테이너를 새로 만들 때(=엔트리포인트 복사됨) 외에는 돌지 않으므로 이 문제에 걸리지 않는다.
 
 ---
 

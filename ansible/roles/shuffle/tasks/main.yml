@@ -38,8 +38,18 @@
       ansible.builtin.set_fact:
         shuffle_admin_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/shuffle_admin_password chars=ascii_letters,digits length=20') }}.Aa9"
         shuffle_opensearch_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/shuffle_opensearch_password chars=ascii_letters,digits length=20') }}.Aa9"
-        shuffle_api_key: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/shuffle_api_key chars=hexdigits length=32') | lower }}"
+        shuffle_api_key_raw: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/shuffle_api_key chars=hexdigits length=32') | lower }}"
         shuffle_encryption_modifier: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/shuffle_encryption_modifier chars=ascii_letters,digits length=32') }}"
+      no_log: true
+
+    # Shuffle only accepts API keys in UUID form (36 chars), TS-024. A fresh 32-hex secret is
+    # shaped as 8-4-4-4-12; a key already in UUID form (re-issued below) is used as is.
+    - name: API key in UUID form
+      ansible.builtin.set_fact:
+        shuffle_api_key: >-
+          {{ shuffle_api_key_raw if shuffle_api_key_raw | length == 36 else
+             shuffle_api_key_raw[0:8] ~ '-' ~ shuffle_api_key_raw[8:12] ~ '-' ~ shuffle_api_key_raw[12:16]
+             ~ '-' ~ shuffle_api_key_raw[16:20] ~ '-' ~ shuffle_api_key_raw[20:32] }}
       no_log: true
 
     - name: Render .env
@@ -126,6 +136,49 @@
       delay: 10
       changed_when: false
       no_log: true
+
+    # TS-024: the default user's API key is set only when the user is first created. Installs
+    # made before the UUID fix hold an unusable key, so test it and re-issue it if rejected.
+    - name: Test the stored API key
+      ansible.builtin.uri:
+        url: "http://{{ lab_ip }}:5001/api/v1/apps"
+        headers: { Authorization: "Bearer {{ shuffle_api_key }}" }
+        return_content: true
+        status_code: [200, 401, 403]
+      register: key_test
+      no_log: true
+
+    - name: Re-issue the admin API key (login once, generate, store in soc/secrets)
+      when: key_test.status != 200 or (key_test.json is mapping and key_test.json.success is defined and not key_test.json.success)
+      block:
+        - name: Log in as admin
+          ansible.builtin.uri:
+            url: "http://{{ lab_ip }}:5001/api/v1/login"
+            method: POST
+            body_format: json
+            body: { username: admin, password: "{{ shuffle_admin_password }}" }
+          register: shuffle_login
+          no_log: true
+
+        - name: Generate a new API key
+          ansible.builtin.uri:
+            url: "http://{{ lab_ip }}:5001/api/v1/generateapikey"
+            headers: { Cookie: "{{ shuffle_login.cookies_string }}" }
+            return_content: true
+          register: newkey
+          no_log: true
+
+        - name: Store the new API key
+          ansible.builtin.copy:
+            dest: "{{ range_secrets_dir }}/shuffle_api_key"
+            content: "{{ newkey.json.apikey }}"
+          no_log: true
+
+        - name: Use the new API key
+          ansible.builtin.set_fact:
+            shuffle_api_key: "{{ newkey.json.apikey }}"
+          no_log: true
+
     - name: "Write human-readable access info (host path: ai-cyber-range/soc/secrets/ACCESS-shuffle.txt)"
       ansible.builtin.copy:
         dest: "{{ range_secrets_dir }}/ACCESS-shuffle.txt"
