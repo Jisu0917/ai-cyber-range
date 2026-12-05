@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Checks after stage 7 (ML API). Prints PASS/FAIL; never prints the API key.
 # Usage: vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/verify-ml.sh [lab_ip] [attacker_ip] [minutes]'
-LAB_IP="${1:-192.168.3.10}"; ATTACKER="${2:-192.168.3.20}"; MIN="${3:-5}"
+# Lab subnet differs per laptop: resolve from the IP the soar role wrote (TS-008).
+LAB_IP="${1:-$(cat /vagrant/soc/secrets/lab_ip 2>/dev/null || echo 192.168.3.10)}"; NET="${LAB_IP%.*}"
+ATTACKER="${2:-$NET.20}"; MIN="${3:-5}"
 KEY="$(cat /vagrant/soc/secrets/ml_api_key)"
 U="http://$LAB_IP:8000"
 pass=0; fail=0

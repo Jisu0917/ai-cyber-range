@@ -12,7 +12,13 @@ Push-Location $tpl
 try {
     packer init .
     if ($LASTEXITCODE -ne 0) { throw 'packer init failed' }
-    packer build -force -var "box_path=$($box -replace '\\','/')" .
+    # Pass machine-specific paths from env.ps1 so nothing is hardcoded to one laptop's drives.
+    $iso    = (Join-Path $env:RANGE_ISO 'Windows Server 2008 R2 En.iso') -replace '\\','/'
+    $outdir = (Join-Path $env:RANGE_VM_DIR 'packer-win2008r2') -replace '\\','/'
+    packer build -force `
+      -var "iso_path=$iso" `
+      -var "output_dir=$outdir" `
+      -var "box_path=$($box -replace '\\','/')" .
     if ($LASTEXITCODE -ne 0) { throw 'packer build failed' }
 } finally { Pop-Location }
 

@@ -6,7 +6,9 @@
 #             ready          = connectivity/health only (enrollment, Active, version, alerts flow).
 #                              setup.ps1 uses 'ready' because the one-click run performs no attack.
 AGENT="${1:-range-rocky}"
-ATTACKER="${2:-192.168.3.20}"
+# Lab subnet differs per laptop: resolve from the IP the soar role wrote (TS-008).
+NET="$(cut -d. -f1-3 /vagrant/soc/secrets/lab_ip 2>/dev/null || echo 192.168.3)"
+ATTACKER="${2:-$NET.20}"
 MODE="${3:-full}"
 M=wazuh-wazuh.manager-1
 I=wazuh-wazuh.indexer-1

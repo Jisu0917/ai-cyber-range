@@ -2,7 +2,8 @@
 # Send ONE alert shaped like Wazuh's shuffle integration (pretext/all_fields) to the workflow
 # webhook, to test the flow without a live attack. Usage (SOC):
 #   sudo bash /vagrant/scripts/guest/test-soar-webhook.sh [srcip] [agent_id]
-SRC="${1:-192.168.3.20}"; AGENT="${2:-001}"
+NET="$(cut -d. -f1-3 /vagrant/soc/secrets/lab_ip 2>/dev/null || echo 192.168.3)"
+SRC="${1:-$NET.20}"; AGENT="${2:-001}"
 HOOK=$(python3 /vagrant/scripts/guest/shuffle-soar.py import | python3 -c 'import json,sys; print(json.load(sys.stdin)["hook_url"])')
 BODY=$(cat <<EOF
 {"severity": 2, "pretext": "WAZUH Alert", "title": "sshd: brute force trying to get access to the system. Non existent user.",

@@ -2,7 +2,9 @@
 # Lab-only SSH password-guessing against a target on the isolated lab network (run on Kali).
 # Small and slow on purpose: enough failures to trigger Wazuh SSH rules (5710/5760/5712).
 # Usage: vagrant ssh kali -c 'bash /vagrant/scripts/guest/attack-ssh-bruteforce.sh 192.168.3.31'
-TARGET="${1:-192.168.3.31}"
+# Lab subnet differs per laptop: derive it from Kali's own lab-net interface (the .20 address).
+NET="$(ip -4 -o addr show 2>/dev/null | awk '{split($4,a,"/"); print a[1]}' | grep -E '\.20$' | head -1 | cut -d. -f1-3)"
+TARGET="${1:-${NET:-192.168.3}.31}"
 case "$TARGET" in
   192.168.*|10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
   *) echo "refusing: $TARGET is not a private lab address" >&2; exit 1 ;;

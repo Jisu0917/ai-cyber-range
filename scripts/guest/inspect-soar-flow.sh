@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Read-only: trace one attack through the SOAR chain. Where did it stop?
 # Usage: vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/inspect-soar-flow.sh 192.168.3.20'
-SRC="${1:-192.168.3.20}"
+NET="$(cut -d. -f1-3 /vagrant/soc/secrets/lab_ip 2>/dev/null || echo 192.168.3)"
+SRC="${1:-$NET.20}"
 WDIR=/opt/range/wazuh
 echo "== 1. Wazuh alerts.json for $SRC (last 5, rule id/level/desc)"
 docker compose -f $WDIR/docker-compose.yml exec -T wazuh.manager \

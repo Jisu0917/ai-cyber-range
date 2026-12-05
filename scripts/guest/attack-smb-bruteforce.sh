@@ -4,7 +4,9 @@
 # Lab-only, inside the isolated host-only network. Run on Kali:
 #   bash /vagrant/scripts/guest/attack-smb-bruteforce.sh [target_ip]
 set -u
-TARGET="${1:-192.168.3.40}"
+# Lab subnet differs per laptop: derive it from Kali's own lab-net interface (the .20 address).
+NET="$(ip -4 -o addr show 2>/dev/null | awk '{split($4,a,"/"); print a[1]}' | grep -E '\.20$' | head -1 | cut -d. -f1-3)"
+TARGET="${1:-${NET:-192.168.3}.40}"
 USER="Administrator"
 # Wrong passwords on purpose: we want failed logons, not access.
 PASSWORDS=(password 123456 admin letmein root toor Passw0rd Welcome1 qwerty abc123 pass123 vagrant123)
