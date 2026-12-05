@@ -20,7 +20,9 @@ packer {
 
 variable "iso_path" {
   type    = string
-  default = "E:/CHUCHU/security-lab/ISO/Windows Server 2008 R2 En.iso"
+  # Machine-specific: scripts/build-win2008r2.ps1 passes the real path from RANGE_ISO (env.ps1).
+  # This placeholder is only used if you run `packer build` by hand without that script.
+  default = "./iso/win2008r2.iso"
 }
 variable "iso_sha256" {
   type    = string
@@ -28,11 +30,13 @@ variable "iso_sha256" {
 }
 variable "output_dir" {
   type    = string
-  default = "D:/security-lab-vms/packer-win2008r2"
+  # Machine-specific: build-win2008r2.ps1 passes RANGE_VM_DIR\packer-win2008r2 (env.ps1).
+  default = "./output-win2008r2"
 }
 variable "box_path" {
   type    = string
-  default = "E:/CHUCHU/security-lab/_cache/boxes/win2008r2-vmware.box"
+  # Machine-specific: build-win2008r2.ps1 passes _cache\boxes\win2008r2-vmware.box.
+  default = "./win2008r2-vmware.box"
 }
 
 source "vmware-iso" "win2008r2" {

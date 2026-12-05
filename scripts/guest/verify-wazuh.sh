@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Checks after stage 5b (Wazuh). Prints PASS/FAIL; never prints passwords.
 # Usage: vagrant ssh soc -c 'bash /vagrant/scripts/guest/verify-wazuh.sh 192.168.3.10'
-LAB_IP="${1:-192.168.3.10}"
+# Lab subnet differs per laptop, so never hardcode it: use the arg, else the IP the soar role
+# wrote to the host share, else a last-resort default. (TS-008)
+LAB_IP="${1:-$(cat /vagrant/soc/secrets/lab_ip 2>/dev/null || echo 192.168.3.10)}"
 S=/vagrant/soc/secrets
 ADMIN_PW="$(cat $S/wazuh_admin_password).Aa9"
 API_PW="$(cat $S/wazuh_api_password).Aa9"

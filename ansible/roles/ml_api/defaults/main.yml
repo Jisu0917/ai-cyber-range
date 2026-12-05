@@ -1,6 +1,16 @@
 ---
-ml_api_version: "1.0.0"
+ml_api_version: "2.0.0"
 ml_dir: /opt/range/ml
 ml_api_port: 8000
 ml_api_mem: 384m
 ml_threshold: "0.5"
+
+# Optional LLM report (v2). Off by default. To turn on, set these (host group_vars, extra vars,
+# or ansible/vars/soc.yml) and re-run 'vagrant provision soc':
+#   ml_llm_provider: ollama
+#   ml_ollama_url: "http://host.docker.internal:11434"   # Ollama on the Windows host
+#   ml_ollama_model: "llama3.2:1b"
+# The container reaches the host via host.docker.internal (mapped to host-gateway below).
+ml_llm_provider: "none"
+ml_ollama_url: ""
+ml_ollama_model: "llama3.2:1b"

@@ -19,8 +19,16 @@ services:
       - INDEXER_PASSWORD={{ wazuh_admin_password }}
       - INDEXER_CA=/certs/root-ca.pem
       - TZ={{ range_timezone }}
+      - LLM_PROVIDER={{ ml_llm_provider }}
+      - OLLAMA_URL={{ ml_ollama_url }}
+      - OLLAMA_MODEL={{ ml_ollama_model }}
     volumes:
       - ./root-ca.pem:/certs/root-ca.pem:ro
+{% if ml_llm_provider == 'ollama' %}
+    # Let the container reach an Ollama server running on the Windows host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+{% endif %}
     networks:
       - wazuh
 

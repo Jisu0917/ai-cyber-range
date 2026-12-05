@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Checks after stage 5c (Shuffle) + combined SOC memory. Prints PASS/FAIL; never prints passwords.
 # Usage: vagrant ssh soc -c 'sudo bash /vagrant/scripts/guest/verify-shuffle.sh 192.168.3.10'
-LAB_IP="${1:-192.168.3.10}"
+# Lab subnet differs per laptop, so never hardcode it: use the arg, else the IP the soar role
+# wrote to the host share, else a last-resort default. (TS-008)
+LAB_IP="${1:-$(cat /vagrant/soc/secrets/lab_ip 2>/dev/null || echo 192.168.3.10)}"
 S=/vagrant/soc/secrets
 ADMIN_PW="$(cat $S/shuffle_admin_password).Aa9"
 OS_PW="$(cat $S/shuffle_opensearch_password).Aa9"

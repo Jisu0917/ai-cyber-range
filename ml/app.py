@@ -1,11 +1,21 @@
 """ML API for the range: score a source IP from its recent Wazuh alerts, and write a
-rule-based report (no LLM). Called by Shuffle before asking a human to approve a block.
+report. The verdict always comes from the scikit-learn model (deterministic). The Korean
+text is rule-based by default; if an Ollama server is configured it adds a short LLM
+explanation on top, and falls back to the rule-based text whenever the LLM is unreachable.
+Called by Shuffle before asking a human to approve a block.
 
 GET  /health                      no auth
 GET  /model                       model metadata + training metrics
 POST /score   {"srcip": "...", "minutes": 5}        or {"alerts": [...], "minutes": 5}
-POST /report  same body -> score + Korean text report
+POST /report  same body -> score + Korean text report (+ LLM note if LLM_PROVIDER=ollama)
 Auth: header X-API-Key (soc/secrets/ml_api_key) on everything except /health.
+
+Optional LLM (v2), off unless LLM_PROVIDER=ollama:
+  LLM_PROVIDER   none (default) | ollama
+  OLLAMA_URL     e.g. http://192.168.3.1:11434  (an Ollama server reachable from the SOC VM)
+  OLLAMA_MODEL   e.g. llama3.2:1b   (a small model; big ones do not fit a 16 GB lite host)
+The LLM only rephrases/explains the numbers the model produced. It never changes the verdict,
+the attack probability, or whether a block is recommended.
 """
 from __future__ import annotations
 
@@ -36,7 +46,42 @@ INDEXER_AUTH = "Basic " + b64encode(
 CA_FILE = os.environ.get("INDEXER_CA", "/certs/root-ca.pem")
 SSL_CTX = ssl.create_default_context(cafile=CA_FILE)
 
-app = FastAPI(title="ai-cyber-range ML API", version="1.0.0")
+# Optional LLM note (v2). Off unless LLM_PROVIDER=ollama and OLLAMA_URL is set.
+LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "none").strip().lower()
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:1b")
+LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "20"))
+LLM_ENABLED = LLM_PROVIDER == "ollama" and bool(OLLAMA_URL)
+
+app = FastAPI(title="ai-cyber-range ML API", version="2.0.0")
+
+
+def llm_note(s: dict) -> str | None:
+    """Ask Ollama for one short Korean paragraph explaining the model's numbers.
+    Returns None on any problem, so the report always works without the LLM."""
+    if not LLM_ENABLED:
+        return None
+    f = s["features"]
+    prompt = (
+        "너는 보안관제(SOC) 분석가다. 아래 수치는 이미 머신러닝 모델이 계산한 결과다. "
+        "수치를 바꾸지 말고, 초보 학생도 이해하도록 한국어 2~3문장으로만 설명해라. "
+        "차단 여부는 사람이 승인한 뒤에만 실행된다는 점을 기억해라.\n"
+        f"- 출발지 IP: {s['srcip']}\n"
+        f"- 최근 {s['window_min']:g}분 경보 {f['n_alerts']}건, 인증 실패 {f['n_auth_fail']}건, "
+        f"최고 레벨 {f['max_level']}, 분당 {f['alerts_per_min']:g}건\n"
+        f"- 모델 판정: {'공격 의심' if s['verdict'] == 'attack' else '정상 범위'} "
+        f"(공격 확률 {s['attack_probability']:.2f})"
+    )
+    body = {"model": OLLAMA_MODEL, "prompt": prompt, "stream": False,
+            "options": {"temperature": 0.2, "num_predict": 200}}
+    req = urllib.request.Request(f"{OLLAMA_URL}/api/generate", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=LLM_TIMEOUT) as r:
+            text = json.load(r).get("response", "").strip()
+        return text or None
+    except Exception:  # noqa: BLE001 - LLM is best-effort; never break the report
+        return None
 
 
 def require_key(x_api_key: str = Header(default="")):
@@ -120,7 +165,8 @@ def report_text(s: dict) -> str:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": type(MODEL).__name__, "features": len(FEATURES)}
+    return {"status": "ok", "model": type(MODEL).__name__, "features": len(FEATURES),
+            "llm": OLLAMA_MODEL if LLM_ENABLED else "off"}
 
 
 @app.get("/model", dependencies=[Depends(require_key)])
@@ -136,4 +182,8 @@ def score_endpoint(body: ScoreIn):
 @app.post("/report", dependencies=[Depends(require_key)])
 def report_endpoint(body: ScoreIn):
     s = score(body)
-    return {**s, "report": report_text(s)}
+    report = report_text(s)
+    note = llm_note(s)
+    if note:
+        report = f"{report}\n\n[AI 설명]\n{note}"
+    return {**s, "report": report, "llm_used": bool(note)}

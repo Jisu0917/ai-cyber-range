@@ -18,19 +18,21 @@ vagrant up kali rocky
 
 | 변수 | 값 | 효과 |
 |---|---|---|
-| `RANGE_PROFILE` | `standard`(기본), `lite` | VM 메모리, 컨테이너 힙·제한 |
+| `RANGE_PROFILE` | `standard`(기본), `lite` | VM 메모리, 컨테이너 힙·제한, GUI 기본값 |
+| `RANGE_GUI` | `on`, `off` | **(v2)** VM 창(바탕화면+터미널) 강제. 미지정 시 프로필 기본(lite=on, standard=off) |
 | `RANGE_SOC_MEM` | MB | SOC 메모리만 덮어쓰기 |
 | `RANGE_SOC_CPUS` | 숫자 | SOC vCPU 덮어쓰기. 기본은 호스트 스레드 8개 이상이면 4, 아니면 2 |
 | `RANGE_SHUFFLE` | `on`, `off` | Shuffle 켜기/끄기. `off`면 `docker compose down` |
 
-## 프로필 값
+## 프로필 값 (v2)
 
 | 항목 | standard | lite | 정의 위치 |
 |---|---|---|---|
+| GUI(VM 창) | off(헤드리스) | **on (XFCE+자동로그인)** | `vagrant/Vagrantfile` `PROFILES`/`GUI` |
 | SOC VM | 9216 MB | 6144 MB | `vagrant/Vagrantfile` `PROFILES` |
-| Kali VM | 2048 MB | 1536 MB | 〃 |
-| 타깃 VM (Rocky/Ubuntu) | 1536 MB | 1024 MB | 〃 |
-| 시나리오 A 합계 | 12.5 GB | **8.5 GB** | |
+| Kali VM | 2048 MB | 2048 MB (v1 1536) | 〃 |
+| 타깃 VM (Rocky/Ubuntu) | 1536 MB | 1280 MB (v1 1024) | 〃 |
+| 시나리오 A 합계 | 12.5 GB | **약 10 GB** (v1 8.5) | GUI 비용 포함 |
 | Wazuh 인덱서 힙 / 제한 | 1g / 2g | 768m / 1536m | `ansible/vars/profile-*.yml` |
 | Wazuh manager / dashboard 제한 | 1g / 1g | 768m / 768m | 〃 |
 | Shuffle OpenSearch 힙 / 제한 | 1g / 2g | 512m / 1280m | 〃 |

@@ -55,7 +55,18 @@ def secret(name: str, suffix: str = "") -> str:
         return f.read().strip() + suffix
 
 
-KEY = secret("shuffle_api_key").lower()
+def _api_key() -> str:
+    # Shuffle registers the admin API key in UUID form (36 chars). Our secret is a 32-char hex
+    # string, so shape it 8-4-4-4-12 to match what the shuffle Ansible role seeds (TS-024);
+    # a key already stored in UUID form (or any non-hex form) is used as is.
+    k = secret("shuffle_api_key").strip()
+    if len(k) == 32 and all(c in "0123456789abcdefABCDEF" for c in k):
+        k = k.lower()
+        return f"{k[0:8]}-{k[8:12]}-{k[12:16]}-{k[16:20]}-{k[20:32]}"
+    return k
+
+
+KEY = _api_key()
 
 
 def api(method: str, path: str, body=None):

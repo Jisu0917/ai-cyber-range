@@ -42,7 +42,8 @@ try {
         if (-not $net) { throw 'VMnet1(host-only) 을 찾을 수 없습니다.' }
         if (-not (Get-Service VagrantVMware -ErrorAction SilentlyContinue)) { throw 'vagrant-vmware-utility 가 없습니다 → prepare.ps1 을 먼저 실행하세요.' }
         $free = Get-FreeRamGB
-        $need = if ($Profile -eq 'lite') { 9 } else { 13 }
+        # v2: lite now runs a desktop (GUI) in every VM, so it needs a bit more free RAM than v1.
+        $need = if ($Profile -eq 'lite') { 10 } else { 13 }
         Write-Ok "프로필 $Profile / 시나리오 $Scenario (타깃: $target) / 실습망 $net.0/24 / 여유 RAM ${free}GB"
         if ($free -lt $need) { Write-Warn2 "여유 RAM 이 ${need}GB 보다 적습니다. 브라우저 탭·Steam·Epic·Docker Desktop 을 종료하세요." }
         if ($Scenario -eq 'B' -and -not ((vagrant box list) -match 'range/win2008r2')) { throw 'Windows box(range/win2008r2) 가 없습니다 → prepare.ps1 -WindowsBox <경로>' }
@@ -68,8 +69,8 @@ try {
         # verify-agents 는 ready 모드로 돈다: 원클릭은 공격을 돌리지 않으므로 연결·건강성만 본다.
         $agent = "range-$target"
         $checks = @(
-            @{ script = '/vagrant/scripts/guest/verify-wazuh.sh';   cmd = 'sudo bash /vagrant/scripts/guest/verify-wazuh.sh' },
-            @{ script = '/vagrant/scripts/guest/verify-shuffle.sh'; cmd = 'sudo bash /vagrant/scripts/guest/verify-shuffle.sh' },
+            @{ script = '/vagrant/scripts/guest/verify-wazuh.sh';   cmd = "sudo bash /vagrant/scripts/guest/verify-wazuh.sh $net.10" },
+            @{ script = '/vagrant/scripts/guest/verify-shuffle.sh'; cmd = "sudo bash /vagrant/scripts/guest/verify-shuffle.sh $net.10" },
             @{ script = '/vagrant/scripts/guest/verify-agents.sh';  cmd = "sudo bash /vagrant/scripts/guest/verify-agents.sh $agent $net.20 ready" }
         )
         $fail = 0
@@ -88,9 +89,15 @@ try {
     Show-StepTimes
     Write-Host ""
     Write-Host "실습 준비 완료 (프로필 $Profile, 시나리오 $Scenario)" -ForegroundColor Green
+    if ($Profile -eq 'lite') {
+        Write-Host "  [GUI] lite 프로필은 각 VM 이 VMware 창(바탕화면+터미널)으로 뜹니다." -ForegroundColor Cyan
+        Write-Host "        학생은 VM 바탕화면의 'Lab Terminal' 을 열어 직접 스크립트를 실행합니다:"
+        Write-Host "          공격(Kali) : ~/lab/01-scan.sh → 02-attack-ssh.sh → 03-reach-test.sh"
+        Write-Host "          방어(SOC)  : sudo ~/lab/01-watch-pending.sh → 02-approve.sh yes → 03-show-block.sh"
+    }
     Write-Host "  Wazuh 대시보드 : https://$net.10        (계정: soc\secrets\ACCESS-wazuh.txt)"
     Write-Host "  Shuffle        : https://$net.10:3443   (계정: soc\secrets\ACCESS-shuffle.txt)"
-    Write-Host "  공격 VM 접속   : cd vagrant; vagrant ssh kali"
+    Write-Host "  공격 VM 접속   : cd vagrant; vagrant ssh kali   (GUI 는 VM 창에서 바로 터미널)"
     Write-Host "  실습 종료      : .\scripts\setup.ps1 -Stop"
     Write-Host "  로그           : $script:RangeLog"
 }
