@@ -21,13 +21,24 @@ LAB_NET = ENV.fetch("RANGE_LAB_NET", "192.168.3")
 #   lite     - 16 GB host RAM: smaller VMs, smaller container heaps (ansible/vars/profile-lite.yml)
 # Overrides: RANGE_SOC_MEM (MB), RANGE_SOC_CPUS, RANGE_SHUFFLE=on|off.
 PROFILE = ENV.fetch("RANGE_PROFILE", "standard").downcase
+# v2: lite runs every VM with a desktop (mouse + terminal window in VMware), so students type
+# the attack/defense commands themselves. A desktop costs RAM: Kali and the Linux targets get
+# a bit more than v1 lite (v1: kali 1536, target 1024). SOC keeps 6 GB (2.2 GB was still free
+# in the v1 lite measurement, an XFCE session needs about 0.3 GB).
 PROFILES = {
-  #               SOC MB  Kali MB  target MB  Windows target MB
-  "standard" => { soc: 9216, kali: 2048, target: 1536, win: 2048 },
-  "lite"     => { soc: 6144, kali: 1536, target: 1024, win: 1536 },
+  #               SOC MB  Kali MB  target MB  Windows target MB  desktop
+  "standard" => { soc: 9216, kali: 2048, target: 1536, win: 2048, gui: false },
+  "lite"     => { soc: 6144, kali: 2048, target: 1280, win: 1536, gui: true  },
 }
 abort "RANGE_PROFILE must be one of: #{PROFILES.keys.join(', ')} (got '#{PROFILE}')" unless PROFILES.key?(PROFILE)
 P = PROFILES[PROFILE]
+# RANGE_GUI=on|off overrides the profile default (lite=on, standard=off).
+GUI = case ENV["RANGE_GUI"]&.downcase
+      when "on"  then true
+      when "off" then false
+      when nil, "" then P[:gui]
+      else abort "RANGE_GUI must be on or off (got '#{ENV['RANGE_GUI']}')"
+      end
 
 SOC_MEM  = Integer(ENV.fetch("RANGE_SOC_MEM", P[:soc].to_s))
 # 4 vCPU needs a host with 8+ threads; on a 4-thread CPU give the SOC 2.
@@ -58,7 +69,19 @@ ENROLL_PW_FILE = File.expand_path("../soc/secrets/wazuh_enroll_password", __dir_
 WIN_AGENT_MSI = File.expand_path("../../_cache/downloads/wazuh-agent-#{WAZUH_AGENT_VERSION}-1.msi", __dir__)
 
 # One line per vagrant command so the profile in use is always visible (and in logs).
-$stderr.puts "[range] profile=#{PROFILE} soc=#{SOC_MEM}MB/#{SOC_CPUS}vCPU kali=#{P[:kali]}MB target=#{P[:target]}MB win=#{P[:win]}MB shuffle=#{SHUFFLE || 'default'}"
+$stderr.puts "[range] profile=#{PROFILE} soc=#{SOC_MEM}MB/#{SOC_CPUS}vCPU kali=#{P[:kali]}MB target=#{P[:target]}MB win=#{P[:win]}MB shuffle=#{SHUFFLE || 'default'} gui=#{GUI ? 'on' : 'off'}"
+
+# Student lab files (v2): scripts/lab/<dir> is copied to /home/vagrant/lab in the VM on every
+# 'vagrant up' / 'vagrant provision', and its README.txt is put on the desktop.
+# Nothing in it runs by itself: students start each script from a terminal.
+LAB_DIR = { soc: "soc", attacker: "kali", target: "target" }
+def lab_files(node, dir)
+  node.vm.provision "lab-clean", type: "shell", run: "always", inline: "rm -rf /tmp/range-lab"
+  node.vm.provision "lab-upload", type: "file", run: "always",
+    source: "../scripts/lab/#{dir}", destination: "/tmp/range-lab"
+  node.vm.provision "lab-install", type: "shell", run: "always",
+    path: "../scripts/guest/lab-install.sh"
+end
 
 Vagrant.configure("2") do |config|
   config.vm.box_check_update = false
@@ -74,7 +97,12 @@ Vagrant.configure("2") do |config|
       node.vm.network "private_network", ip: m[:ip], netmask: "255.255.255.0"
 
       node.vm.provider "vmware_desktop" do |v|
-        v.gui          = false
+        v.gui          = GUI
+        if GUI
+          # A VMware window opens per VM. 3D off saves host RAM; 64 MB VRAM is enough for XFCE.
+          v.vmx["mks.enable3d"] = "FALSE"
+          v.vmx["svga.vramSize"] = "67108864"
+        end
         # Full clone: the box lives on the slow USB HDD (E:); a linked clone would
         # keep reading its base disk from there. Full clone puts the whole disk on D:.
         v.linked_clone = false
@@ -184,6 +212,17 @@ Vagrant.configure("2") do |config|
           a.extra_vars = ev
         end
       end
+
+      # ---- v2: added after the role's own provisioners, so the agent / SOC stack comes first ----
+      # Desktop (XFCE + auto login as vagrant) on every Linux VM when GUI is on.
+      # run: always, but the script exits at once when the desktop is already installed, so a VM
+      # first made with GUI off gets its desktop on the next 'vagrant up'.
+      if GUI && m[:role] != :win_target
+        node.vm.provision "desktop", type: "shell", run: "always",
+          path: "../scripts/guest/desktop-setup.sh"
+      end
+      # Student scripts in ~/lab + desktop README (all profiles; nothing runs by itself).
+      lab_files(node, LAB_DIR[m[:role]]) if LAB_DIR.key?(m[:role])
     end
   end
 end

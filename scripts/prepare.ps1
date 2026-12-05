@@ -119,7 +119,22 @@ try {
             Push-Location (Join-Path $env:RANGE_ROOT 'vagrant')
             try { Invoke-Native 'vagrant' @('up', 'soc', '--provision') } finally { Pop-Location }
         }
-        Invoke-Timed '6. SOC 종료 (수업 때 setup.ps1 로 다시 켬)' {
+        # v2: lite 는 각 VM 에 데스크톱(XFCE)을 설치한다. 그 apt/dnf 다운로드는 인터넷이 필요하므로
+        # 수업 전(집, 인터넷 있음)에 Kali·Rocky 를 한 번 켜서 설치를 끝내 둔다. 수업 때 setup.ps1 은
+        # 이미 설치된 데스크톱을 띄우기만 한다. (standard=헤드리스는 이 단계를 건너뛴다.)
+        if ($Profile -eq 'lite' -and $env:RANGE_GUI -ne 'off') {
+            Invoke-Timed '5b. lite GUI: Kali·Rocky 데스크톱 미리 설치 (집에서 1회)' {
+                Push-Location (Join-Path $env:RANGE_ROOT 'vagrant')
+                try {
+                    # 한 번에 한 대씩만 켠다(SOC 와 합쳐 최대 2대). SOC 는 켜진 상태라 Rocky 에이전트가 등록된다.
+                    Invoke-Native 'vagrant' @('up', 'kali', '--provision')
+                    Invoke-Native 'vagrant' @('halt', 'kali')
+                    Invoke-Native 'vagrant' @('up', 'rocky', '--provision')
+                    Invoke-Native 'vagrant' @('halt', 'rocky')
+                } finally { Pop-Location }
+            }
+        }
+        Invoke-Timed '6. 종료 (수업 때 setup.ps1 로 다시 켬)' {
             Push-Location (Join-Path $env:RANGE_ROOT 'vagrant')
             try { Invoke-Native 'vagrant' @('halt', 'soc') } finally { Pop-Location }
         }
