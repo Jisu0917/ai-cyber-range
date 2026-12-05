@@ -69,8 +69,8 @@ try {
         # verify-agents 는 ready 모드로 돈다: 원클릭은 공격을 돌리지 않으므로 연결·건강성만 본다.
         $agent = "range-$target"
         $checks = @(
-            @{ script = '/vagrant/scripts/guest/verify-wazuh.sh';   cmd = 'sudo bash /vagrant/scripts/guest/verify-wazuh.sh' },
-            @{ script = '/vagrant/scripts/guest/verify-shuffle.sh'; cmd = 'sudo bash /vagrant/scripts/guest/verify-shuffle.sh' },
+            @{ script = '/vagrant/scripts/guest/verify-wazuh.sh';   cmd = "sudo bash /vagrant/scripts/guest/verify-wazuh.sh $net.10" },
+            @{ script = '/vagrant/scripts/guest/verify-shuffle.sh'; cmd = "sudo bash /vagrant/scripts/guest/verify-shuffle.sh $net.10" },
             @{ script = '/vagrant/scripts/guest/verify-agents.sh';  cmd = "sudo bash /vagrant/scripts/guest/verify-agents.sh $agent $net.20 ready" }
         )
         $fail = 0
