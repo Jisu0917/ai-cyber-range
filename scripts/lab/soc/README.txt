@@ -20,5 +20,7 @@
   Shuffle 승인 UI: https://<실습망>.10:3443     (CLI 대신 웹에서 승인해도 된다)
   계정은 호스트의 soc\secrets\ACCESS-*.txt 에 있다. 자체서명 인증서라 브라우저 경고는 예외 처리.
 
-* 차단 해제(실습 반복 시) 는 호스트에서:
-  vagrant ssh rocky -c 'sudo bash /tmp/check-block.sh unblock 192.168.3.20'
+* 차단 해제(실습 반복 시) 는 Rocky(타깃) 창의 터미널에서:
+  sudo firewall-cmd --reload     # Active Response가 건 임시 차단 규칙을 한 번에 제거(서브넷 무관)
+  # 특정 IP만 풀려면 (공격자 = Kali = <실습망>.20):
+  #   sudo firewall-cmd --remove-rich-rule='rule family="ipv4" source address="192.168.79.20" drop'

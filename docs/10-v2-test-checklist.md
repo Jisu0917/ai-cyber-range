@@ -75,11 +75,21 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Profile lite -Scen
 **거부 경로도 1회:**
 - [ ] 다시 공격 → `sudo ./02-approve.sh no` → wazuh_block 실행 안 됨(차단 안 함)
 
-**해제(반복용, 호스트에서):**
-```powershell
-cd vagrant; vagrant ssh rocky -c 'sudo bash /tmp/check-block.sh unblock 192.168.3.20'
+**해제(반복용) — Rocky 창의 Lab Terminal 에서:**
+```bash
+# Active Response가 건 임시(runtime) 차단 규칙을 한 번에 제거 — 실습 반복용으로 가장 간단
+sudo firewall-cmd --reload
+
+# 특정 공격자 IP만 풀고 싶으면 (공격자 = Kali = <실습망>.20, 자동탐지 서브넷에 맞춰):
+#   sudo firewall-cmd --remove-rich-rule='rule family="ipv4" source address="192.168.79.20" drop'
+
+# 차단 상태/AR 로그 확인:
+sudo firewall-cmd --list-rich-rules
+sudo tail -5 /var/ossec/logs/active-responses.log
 ```
 - [ ] 해제 후 Kali `./03-reach-test.sh` → OPEN 복귀
+
+> 참고: Active Response가 거는 firewalld 규칙은 **runtime 전용**이라 `firewall-cmd --reload` 로 깨끗이 지워진다. 실습망 서브넷은 노트북마다 다를 수 있으므로(공격자는 항상 `<실습망>.20`), `--reload` 방식이 서브넷에 무관하게 동작한다. 2026-12-05 실제 16GB 노트북에서 공격→탐지→승인→차단→해제 전 과정 검증 완료.
 
 ---
 
