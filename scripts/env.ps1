@@ -35,6 +35,15 @@ foreach ($d in $env:VAGRANT_HOME, $env:RANGE_VM_DIR, $env:PACKER_CACHE_DIR, $env
     if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d | Out-Null }
 }
 
+# 박스 버전 선택(prepare.ps1 의 Select-BoxVersion 이 저장) 로드: 머신별 RANGE_BOXVER_<NAME>.
+# 한 줄에 KEY=VALUE. Vagrantfile 이 이 값을 읽어 해당 머신의 box 버전을 고정한다.
+$BoxChoices = Join-Path $CacheRoot 'box-choices.env'
+if (Test-Path $BoxChoices) {
+    Get-Content $BoxChoices | ForEach-Object {
+        if ($_ -match '^\s*(RANGE_BOXVER_[A-Za-z0-9_]+)\s*=\s*(.+?)\s*$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
+    }
+}
+
 Write-Host "[range] RANGE_ROOT                     = $env:RANGE_ROOT"
 Write-Host "[range] VAGRANT_HOME                   = $env:VAGRANT_HOME"
 Write-Host "[range] VAGRANT_VMWARE_CLONE_DIRECTORY = $env:VAGRANT_VMWARE_CLONE_DIRECTORY"

@@ -103,9 +103,13 @@ Vagrant.configure("2") do |config|
   MACHINES.each do |name, m|
     config.vm.define name, autostart: false do |node|
       node.vm.box         = m[:box]
-      # Pin the exact box version only when PIN_BOXVER is on (standard). In lite (off) the version
-      # is left unset so Vagrant uses whatever version of this box the student already has.
-      node.vm.box_version = m[:version] if m[:version] && PIN_BOXVER
+      # Box version resolution, in order:
+      #   1) RANGE_BOXVER_<NAME> (per-machine choice from prepare.ps1 Select-BoxVersion) - highest
+      #   2) pinned m[:version] when PIN_BOXVER is on (standard, reproducible)
+      #   3) unset (lite): Vagrant uses whatever version of this box is present locally
+      chosen_ver = ENV["RANGE_BOXVER_#{name.upcase}"]
+      chosen_ver = m[:version] if (chosen_ver.nil? || chosen_ver.empty?) && PIN_BOXVER
+      node.vm.box_version = chosen_ver if chosen_ver && !chosen_ver.empty?
       # Renaming a Windows guest forces a reboot; the Windows target keeps the box's name.
       node.vm.hostname    = "range-#{name}" unless m[:role] == :win_target
       node.vm.network "private_network", ip: m[:ip], netmask: "255.255.255.0"

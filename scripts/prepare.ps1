@@ -42,6 +42,13 @@ $Boxes = @(
     @{ name = 'bento/rockylinux-8'; version = '202510.26.0' },
     @{ name = 'kalilinux/rolling';  version = '2026.2.0' }
 )
+# 어느 box가 어느 머신에 쓰이는지 (버전 선택 시 머신별 RANGE_BOXVER_<NAME> 로 저장하기 위함)
+$BoxMachines = @{
+    'bento/ubuntu-22.04' = @('soc', 'ubuntu')
+    'bento/rockylinux-8' = @('rocky')
+    'kalilinux/rolling'  = @('kali')
+}
+$CacheRoot = Join-Path $lab '_cache'
 $UtilityVersion = '1.0.24'
 
 try {
@@ -50,8 +57,7 @@ try {
         if (-not $vmw) { throw 'VMware Workstation 이 설치되어 있지 않습니다 (17 이상 필요).' }
         if ($vmw -lt [version]'17.0') { throw "VMware Workstation $vmw → 17 이상이 필요합니다." }
         Write-Ok "VMware Workstation $vmw"
-        if (-not (Get-Command vagrant -ErrorAction SilentlyContinue)) { throw 'Vagrant 가 설치되어 있지 않습니다 (2.4 이상 필요).' }
-        Write-Ok ("Vagrant " + ((vagrant --version) -replace 'Vagrant ', ''))
+        Ensure-Vagrant $lab   # 없으면 설치 (VMware WS만 있고 Vagrant 미설치인 PC 대응)
 
         $ram = Get-HostRamGB; $free = Get-FreeRamGB
         $thr = (Get-CimInstance Win32_Processor | Measure-Object NumberOfLogicalProcessors -Sum).Sum
@@ -111,10 +117,22 @@ try {
                 Invoke-Native 'vagrant' @('box', 'add', $b.name, '--box-version', $b.version, '--provider', 'vmware_desktop', '--architecture', 'amd64')
             }
             else {
-                # lite: 버전 무관하게 로컬에 같은 이름 박스가 있으면 그대로 재사용 → 다운로드 생략
-                if ($have -match ([regex]::Escape($b.name) + '\s+\(vmware_desktop')) { Write-Ok "$($b.name) 로컬 박스 재사용(버전 무관) → 다운로드 건너뜀"; continue }
-                Write-Warn2 "$($b.name) 로컬에 없음 → 최신 버전 다운로드"
-                Invoke-Native 'vagrant' @('box', 'add', $b.name, '--provider', 'vmware_desktop', '--architecture', 'amd64')
+                # lite: 로컬 박스를 재사용(버전 무관)한다. 같은 box가 여러 버전 있으면 고르게 하고,
+                # 선택을 머신별로 저장(env.ps1 이 매 세션 RANGE_BOXVER_<MACHINE> 로 로드).
+                $choice = Select-BoxVersion $b.name           # '' / 'NEW' / '<버전>'
+                $pinVer = if ($choice -and $choice -ne 'NEW') { $choice } else { '' }
+                foreach ($mName in $BoxMachines[$b.name]) { Save-BoxChoice $CacheRoot $mName $pinVer }
+                if ($choice -eq 'NEW') {
+                    Write-Warn2 "$($b.name) 새 버전 다운로드(새 VM 생성)"
+                    Invoke-Native 'vagrant' @('box', 'add', $b.name, '--provider', 'vmware_desktop', '--architecture', 'amd64')
+                }
+                elseif ($have -match ([regex]::Escape($b.name) + '\s+\(vmware_desktop')) {
+                    Write-Ok "$($b.name) 로컬 박스 재사용 → 다운로드 건너뜀"
+                }
+                else {
+                    Write-Warn2 "$($b.name) 로컬에 없음 → 최신 버전 다운로드"
+                    Invoke-Native 'vagrant' @('box', 'add', $b.name, '--provider', 'vmware_desktop', '--architecture', 'amd64')
+                }
             }
         }
         # Windows 타깃용 Wazuh 에이전트 MSI (2008 R2 는 TLS 1.2 가 없어 VM 안에서 못 받는다 - 07 문서)

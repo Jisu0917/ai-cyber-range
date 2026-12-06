@@ -100,6 +100,63 @@ $env:RANGE_PIN_BOXVER = 'on'
   패키징(`vagrant package`)했거나 `.box` 파일이 있으면 `vagrant box add <이름> <.box>`로 등록해
   재사용한다.
 
+## Vagrant 미설치 PC / 같은 box 여러 버전
+
+**Vagrant가 없어도 된다.** 많은 PC에 VMware Workstation Pro 17은 있어도 Vagrant는 없다.
+`prepare.ps1`은 **Vagrant가 없으면 자동 설치**한다(HashiCorp MSI, 체크섬·서명 검증 후 UAC 설치 →
+`Ensure-Vagrant`). 설치 후 PATH를 못 잡으면 "새 PowerShell 창에서 다시 실행" 안내가 나온다.
+(vagrant-vmware-utility·플러그인은 기존대로 2·3단계에서 설치.)
+
+**같은 box가 여러 버전 설치돼 있으면 고를 수 있다.** 예: `bento/ubuntu-22.04`가 2개 버전 있을 때
+`prepare.ps1`(lite)이 목록을 보여주고 **기존 버전 선택 / 새로 받기(새 VM)** 를 묻는다.
+선택은 `_cache\box-choices.env`에 **머신별 `RANGE_BOXVER_<NAME>`**(예: `RANGE_BOXVER_SOC`)로 저장되고,
+`env.ps1`이 매 세션 로드해 Vagrantfile이 그 버전으로 고정한다. (버전 1개뿐이면 묻지 않고 그대로 재사용.)
+
+```powershell
+# 수동 오버라이드도 가능(선택 UI 없이 특정 버전 고정)
+$env:RANGE_BOXVER_KALI = '2025.4.0'     # kali 머신을 이 버전으로
+# 되돌리기: _cache\box-choices.env 에서 해당 줄 삭제 또는 env 변수 해제
+```
+
+> 이미 설치된 **non-Vagrant VM**(VMware에서 수동 생성한 것)은 Vagrant가 바로 못 가져온다 →
+> `.box`로 패키징 후 `vagrant box add`로 등록하면 위 선택지에 나타난다.
+
+## 설치 시간 예상 (lite)
+
+도미넌트 비용은 **① SOC 컨테이너 이미지(~6GB, 1회)** 와 **② Windows 박스 빌드(1회)** 다.
+이 둘이 끝나면("VM이 이미 있는" 상태) 매 수업 시작은 **부팅 시간뿐**이다.
+
+| 상황 | 내용 | 예상 시간 |
+|---|---|---|
+| **A. 박스/ISO는 있고, 아직 프로비저닝 전** | `prepare.ps1` 1회 | **약 20~35분** |
+| ├ 리눅스 박스 재사용(다운로드 생략) | box 준비 | ~1분 |
+| ├ SOC 설치(부팅+ansible+이미지 6GB) | 인터넷 속도 지배적 | ~12~18분 |
+| ├ lite GUI 데스크톱(Kali·Rocky) 설치 | apt/dnf | ~5~10분 |
+| └ Windows: 강사 box 등록 / 내 ISO 빌드 | 택1 | +2분 / **+20~80분** |
+| **B. VM이 이미 생성·프로비저닝됨** | `setup.ps1` 매 수업 | **약 5~8분** |
+| ├ SOC 부팅(이미지 캐시됨) | | ~2~3분 |
+| ├ Kali + 타깃 부팅 | | ~2~3분 |
+| └ 검증 | | ~1분 |
+| └ 시나리오 B(Windows) 추가 시 | 부팅+에이전트 | +3~6분 |
+
+> Windows 박스 빌드는 디스크 압축 때문에 느릴 수 있다(이 노트북 실측 **~1시간 20분**, 문서상
+> 최소 18분). **그래서 강사 배포 box(`-WindowsBox`) 를 받는 것을 권장** — 빌드 없이 ~2분.
+
+## 버전 호환성 (학생별 ISO/VM 차이)
+
+예상 학생 버전: **Rocky 8 / Ubuntu 22.04 또는 18.04 / Kali 2025.4 / Windows 2008 R2**
+
+| OS | 학생 버전 | 재사용/호환 | 비고 |
+|---|---|---|---|
+| Rocky | 8 | ✅ 그대로 재사용 | `bento/rockylinux-8` 일치 |
+| Ubuntu | 22.04 | ✅ 그대로 재사용 | `bento/ubuntu-22.04` 일치 |
+| Ubuntu | **18.04** | ⚠️ SOC 불가 | SOC는 **22.04 필수**(ansible-core 2.17 = Python 3.10). 18.04(Python 3.6)로는 SOC 프로비저닝이 깨진다. 타깃(.30)으로도 박스 이름이 달라 자동 재사용 안 됨 → 22.04가 받아진다. |
+| Kali | 2025.4 | ✅ 그대로 재사용 | `kalilinux/rolling`은 롤링 단일 박스, 버전 무관(lite) |
+| Windows | 2008 R2 | ✅ 빌드 가능 | Packer 템플릿 2008 R2 전용. 7/2016 ISO는 이 템플릿으로 빌드 불가 |
+
+결론: **Rocky8·Ubuntu22.04·Kali2025.4·Win2008R2는 그대로 OK.** Ubuntu 18.04만 예외(SOC는
+반드시 22.04). 메이저 버전이 다르면(24.04, Rocky9 등) 프로비저닝이 깨질 수 있으니 같은 메이저를 쓴다.
+
 ## 16 GB 노트북에서 들어가는가 (추정)
 
 - 실측: VM 비용은 할당량과 같다(8.4 ≈ 8.5 GB). vmware-vmx 프로세스 자체는 0.2 GB.
