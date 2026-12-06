@@ -28,7 +28,8 @@ New-Item -ItemType Directory -Force $Dest | Out-Null
 $boxes = @('bento/ubuntu-22.04', 'bento/rockylinux-8', 'kalilinux/rolling')
 if ($IncludeWindows) { $boxes += 'range/win2008r2' }
 
-$tmp = Join-Path $env:TMPDIR ("box-export-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+# 임시 repackage 폴더는 대상(Dest)과 같은 드라이브에 둔다 → 이동이 즉시(복사 없음), C: 용량도 안 씀.
+$tmp = Join-Path $Dest ("_export-tmp-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
     foreach ($name in $boxes) {
