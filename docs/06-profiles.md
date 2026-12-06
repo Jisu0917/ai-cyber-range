@@ -7,18 +7,18 @@
 ```powershell
 . E:\CHUCHU\security-lab\ai-cyber-range\scripts\env.ps1
 cd E:\CHUCHU\security-lab\ai-cyber-range\vagrant
-$env:RANGE_PROFILE = 'lite'        # 16GB 노트북. 지정하지 않으면 standard
+# 기본이 lite다. standard(큰 VM)를 쓰려면: $env:RANGE_PROFILE = 'standard'
 vagrant up soc --provision         # 이미 켜져 있으면: vagrant reload soc --provision
 vagrant up kali rocky
 ```
 
-- 모든 vagrant 명령은 첫 줄에 `[range] profile=... soc=...MB/...vCPU kali=...MB target=...MB shuffle=...`를 출력한다(stderr).
-- `RANGE_PROFILE`은 지금 PowerShell 창에서만 유효하다. 새 창에서는 다시 지정해야 한다. 지정하지 않으면 standard로 부팅되니 주의한다.
+- 모든 vagrant 명령은 첫 줄에 `[range] profile=... soc=...MB/...vCPU kali=...MB target=...MB shuffle=... pin_boxver=...`를 출력한다(stderr).
+- `RANGE_PROFILE`은 지금 PowerShell 창에서만 유효하다. 새 창에서는 다시 지정해야 한다. **지정하지 않으면 lite로 부팅된다**(2026-12 기본 변경). standard가 필요하면 매 창에서 `$env:RANGE_PROFILE='standard'`.
 - 프로필을 바꾸려면 VM을 다시 만들 필요 없이 `vagrant reload <이름> --provision`이면 된다(검증함, `06-03`, `06-06`).
 
 | 변수 | 값 | 효과 |
 |---|---|---|
-| `RANGE_PROFILE` | `standard`(기본), `lite` | VM 메모리, 컨테이너 힙·제한, GUI 기본값 |
+| `RANGE_PROFILE` | `lite`(기본), `standard` | VM 메모리, 컨테이너 힙·제한, GUI 기본값, 박스 버전 핀 기본 |
 | `RANGE_GUI` | `on`, `off` | **(v2)** VM 창(바탕화면+터미널) 강제. 미지정 시 프로필 기본(lite=on, standard=off) |
 | `RANGE_SOC_MEM` | MB | SOC 메모리만 덮어쓰기 |
 | `RANGE_SOC_CPUS` | 숫자 | SOC vCPU 덮어쓰기. 기본은 호스트 스레드 8개 이상이면 4, 아니면 2 |

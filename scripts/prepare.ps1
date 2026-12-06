@@ -6,7 +6,7 @@
   미리 설치되어 있어야 하는 것: VMware Workstation 17 이상, Vagrant 2.4 이상 (둘 다 관리자 설치).
   관리자 권한이 필요한 단계(vagrant-vmware-utility 설치)에서는 UAC 창이 뜬다 → 직접 "예"를 누른다.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\prepare.ps1                 # RAM 보고 프로필 자동 선택
+  powershell -ExecutionPolicy Bypass -File .\scripts\prepare.ps1                 # 기본 프로필 lite
   powershell -ExecutionPolicy Bypass -File .\scripts\prepare.ps1 -Profile lite   # 16GB PC
   powershell -ExecutionPolicy Bypass -File .\scripts\prepare.ps1 -VmDir D:\range-vms
 #>

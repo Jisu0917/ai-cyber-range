@@ -44,8 +44,9 @@ function Get-FreeRamGB { [math]::Round((Get-CimInstance Win32_OperatingSystem).F
 
 function Resolve-Profile([string]$requested) {
     if ($requested -and $requested -ne 'auto') { return $requested }
-    $ram = Get-HostRamGB
-    if ($ram -ge 23) { return 'standard' } else { return 'lite' }
+    # Default is lite (student distribution: smaller VMs, reuses local boxes). Big machines can
+    # still opt into standard with -Profile standard / $env:RANGE_PROFILE='standard'.
+    return 'lite'
 }
 
 function Show-StepTimes {

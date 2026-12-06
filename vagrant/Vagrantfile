@@ -17,10 +17,11 @@ require "etc"
 LAB_NET = ENV.fetch("RANGE_LAB_NET", "192.168.3")
 
 # Profile (docs/automation-notes.md section E):
-#   standard - 24 GB+ host RAM (default)
-#   lite     - 16 GB host RAM: smaller VMs, smaller container heaps (ansible/vars/profile-lite.yml)
+#   lite     - 16 GB host RAM (DEFAULT): smaller VMs, smaller container heaps, reuses local
+#              boxes (ansible/vars/profile-lite.yml). Best for student distribution.
+#   standard - 24 GB+ host RAM: bigger VMs, pinned box versions. Set RANGE_PROFILE=standard.
 # Overrides: RANGE_SOC_MEM (MB), RANGE_SOC_CPUS, RANGE_SHUFFLE=on|off.
-PROFILE = ENV.fetch("RANGE_PROFILE", "standard").downcase
+PROFILE = ENV.fetch("RANGE_PROFILE", "lite").downcase
 # v2: lite runs every VM with a desktop (mouse + terminal window in VMware), so students type
 # the attack/defense commands themselves. A desktop costs RAM: Kali and the Linux targets get
 # a bit more than v1 lite (v1: kali 1536, target 1024). SOC keeps 6 GB (2.2 GB was still free
