@@ -35,14 +35,20 @@ foreach ($d in $env:VAGRANT_HOME, $env:RANGE_VM_DIR, $env:PACKER_CACHE_DIR, $env
     if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d | Out-Null }
 }
 
-# 박스 버전 선택(prepare.ps1 의 Select-BoxVersion 이 저장) 로드: 머신별 RANGE_BOXVER_<NAME>.
-# 한 줄에 KEY=VALUE. Vagrantfile 이 이 값을 읽어 해당 머신의 box 버전을 고정한다.
+# 박스 선택(prepare.ps1 저장) 로드. 한 줄에 KEY=VALUE.
+#   RANGE_BOXVER_<NAME> : 머신별 box 버전 고정 (Select-BoxVersion)
+#   RANGE_BOX_<NAME>    : 머신별 box 이름 지정 (기존 다른 이름의 박스를 역할에 매핑, Save-BoxName)
+# Vagrantfile 이 이 값을 읽어 해당 머신의 box 이름/버전을 정한다.
 $BoxChoices = Join-Path $CacheRoot 'box-choices.env'
 if (Test-Path $BoxChoices) {
     Get-Content $BoxChoices | ForEach-Object {
-        if ($_ -match '^\s*(RANGE_BOXVER_[A-Za-z0-9_]+)\s*=\s*(.+?)\s*$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
+        if ($_ -match '^\s*(RANGE_BOX(?:VER)?_[A-Za-z0-9_]+)\s*=\s*(.+?)\s*$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
     }
 }
+
+# 오프라인 박스 시드 폴더: prepare.ps1 이 다운로드 전에 여기서 <박스이름>.box 를 찾아 가져온다.
+# 기본값은 레포 바로 위 security-lab\box-seed. USB/공유폴더로 바꾸려면 미리 $env:RANGE_BOX_SEED 설정.
+if (-not $env:RANGE_BOX_SEED) { $env:RANGE_BOX_SEED = Join-Path $LabRoot 'box-seed' }
 
 Write-Host "[range] RANGE_ROOT                     = $env:RANGE_ROOT"
 Write-Host "[range] VAGRANT_HOME                   = $env:VAGRANT_HOME"

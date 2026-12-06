@@ -107,10 +107,20 @@ try {
         Invoke-Native 'vagrant' @('plugin', 'install', 'vagrant-vmware-desktop')
     }
 
-    $boxStep = if ($Pin) { '4. box 다운로드 (약 7GB, 가장 오래 걸림)' } else { '4. box 준비 (로컬 박스 재사용, 버전 무관)' }
+    $boxStep = if ($Pin) { '4. box 다운로드 (약 7GB, 가장 오래 걸림)' } else { '4. box 준비 (로컬 박스/오프라인 시드 재사용)' }
     Invoke-Timed $boxStep {
+        $SeedDir = $env:RANGE_BOX_SEED
+        if ($SeedDir -and (Test-Path $SeedDir)) { Write-Ok "오프라인 박스 시드 폴더: $SeedDir (여기 <박스>.box 가 있으면 다운로드 대신 가져옴)" }
         $have = vagrant box list 2>$null
         foreach ($b in $Boxes) {
+            # (A) 이 박스를 쓰는 머신이 모두 RANGE_BOX_<머신> 으로 다른 박스를 지정했으면 기본 박스는 건너뜀
+            $mns = $BoxMachines[$b.name]
+            $ovrCount = @($mns | Where-Object { [Environment]::GetEnvironmentVariable("RANGE_BOX_$($_.ToUpper())") }).Count
+            if ($mns.Count -gt 0 -and $ovrCount -eq $mns.Count) { Write-Ok "$($b.name): 머신별 지정 박스 사용 → 다운로드 건너뜀"; continue }
+            # (B) 로컬에 없고 오프라인 시드가 있으면 시드에서 가져온다(다운로드 안 함)
+            $present = [bool]($have -match ([regex]::Escape($b.name) + '\s+\(vmware_desktop'))
+            if (-not $present -and (Import-SeedBox $SeedDir $b.name)) { $have = vagrant box list 2>$null }
+
             if ($Pin) {
                 # standard: 정확한 버전으로 고정 (없으면 그 버전 다운로드)
                 if ($have -match ([regex]::Escape($b.name) + '\s+\(vmware_desktop, ' + [regex]::Escape($b.version))) { Write-Ok "$($b.name) $($b.version) 이미 있음"; continue }
@@ -148,6 +158,7 @@ try {
         $wb = if ($WindowsBox) { $WindowsBox } else { Join-Path $lab '_cache\boxes\win2008r2-vmware.box' }
         if ($have -match 'range/win2008r2') { Write-Ok 'range/win2008r2 이미 있음' }
         elseif (Test-Path $wb) { Invoke-Native 'vagrant' @('box', 'add', 'range/win2008r2', $wb, '--provider', 'vmware_desktop', '--force') }
+        elseif (Import-SeedBox $SeedDir 'range/win2008r2') { Write-Ok 'range/win2008r2 오프라인 시드에서 가져옴' }
         else { Write-Warn2 "Windows box 없음 → (a) 강사 배포 box:  -WindowsBox <경로>   또는   (b) 내 2008 R2 ISO 로 빌드:  `$env:RANGE_WIN_ISO='<내 ISO 경로>'; scripts\build-win2008r2.ps1 -AddBox" }
     }
 

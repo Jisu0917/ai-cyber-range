@@ -121,6 +121,58 @@ $env:RANGE_BOXVER_KALI = '2025.4.0'     # kali 머신을 이 버전으로
 > 이미 설치된 **non-Vagrant VM**(VMware에서 수동 생성한 것)은 Vagrant가 바로 못 가져온다 →
 > `.box`로 패키징 후 `vagrant box add`로 등록하면 위 선택지에 나타난다.
 
+## "로컬에 있는데 자꾸 다운로드가 떠요" — 왜, 그리고 해법
+
+재사용은 **Vagrant 박스(vmware_desktop 제공자)를 _이름_으로 매칭**한다. 그래서:
+
+- **ISO 파일**은 재사용 대상이 아니다. ISO는 Windows 박스를 Packer로 빌드할 때만 쓴다
+  (`RANGE_WIN_ISO`). 리눅스는 ISO로 재사용하지 않는다.
+- **손으로 만든 VMware VM**(Vagrant 박스가 아닌 것)도 Vagrant가 바로 못 쓴다. `vagrant box list`에
+  안 나오면(= vmware_desktop 박스가 아니면) 스크립트는 "로컬에 없음 → 다운로드"로 간다. 정상 동작이다.
+- 박스는 있어도 **이름/배포판이 다르면**(예: `bento/ubuntu-24.04` vs 기본 `bento/ubuntu-22.04`) 매칭이 안 된다.
+
+→ 내가 가진 게 박스인지 확인:  `vagrant box list`  (vmware_desktop 항목이 재사용 가능한 박스)
+
+### 해법 1 (권장, 여러 대에 최고): 오프라인 박스 시드
+
+인터넷 되는 PC **한 대**에서 박스를 받은 뒤 `.box` 파일로 묶어 USB/공유폴더에 두고, 나머지 PC는
+다운로드 없이 그걸 가져온다. **PC마다 7GB 다운로드가 사라진다.**
+
+```powershell
+# (1) 인터넷 되는 PC에서 1회: 박스 받기 → 내보내기
+.\scripts\prepare.ps1 -SkipSoc            # 박스만 먼저 받아도 됨
+.\scripts\export-boxes.ps1 -Dest E:\box-seed            # 리눅스 3종
+.\scripts\export-boxes.ps1 -Dest E:\box-seed -IncludeWindows   # Windows 박스+MSI까지
+
+# (2) 나머지 PC에서: 시드를 가리키고 prepare 실행 (다운로드 대신 가져옴)
+$env:RANGE_BOX_SEED = 'E:\box-seed'       # 또는 security-lab\box-seed 에 복사해 두면 자동
+.\scripts\prepare.ps1
+#   -> "bento/ubuntu-22.04 : 오프라인 박스 발견 → 가져오기 (다운로드 안 함)"
+```
+
+기본 시드 폴더는 `security-lab\box-seed`(레포 바로 위). 거기에 `.box`를 복사만 해 둬도 `prepare.ps1`이
+자동으로 찾아 가져온다. `export-boxes.ps1`은 **Vagrant 박스만** 내보낸다(손으로 만든 VM은 대상이 아님).
+
+### 해법 2: 이름이 다른 기존 박스를 역할에 매핑 (`RANGE_BOX_<머신>`)
+
+이미 **vmware_desktop 박스**를 다른 이름으로 갖고 있으면, 그 박스를 역할에 직접 지정할 수 있다
+(기본 박스를 새로 안 받음). 머신: `SOC`, `KALI`, `ROCKY`, `UBUNTU`, `WIN`.
+
+```powershell
+$env:RANGE_BOX_KALI  = 'mykali/2025.4'        # kali 역할에 내 박스 사용
+$env:RANGE_BOX_ROCKY = 'myrocky/8'
+# 되돌리기: env 변수 해제 또는 _cache\box-choices.env 의 해당 줄 삭제
+```
+
+> ⚠️ **SOC는 Ubuntu 22.04 고정 권장.** SOC 프로비저닝(ansible-core 2.17)은 22.04 기준이라
+> 24.04/다른 배포판 박스를 SOC로 매핑하면 깨질 수 있다. Kali·Rocky·Ubuntu(타깃)는 버전이 달라도 무방.
+
+### 손으로 만든 VM을 꼭 재사용하려면? (비권장)
+
+가능하지만 복잡하고 깨지기 쉽다: VM 안에 `vagrant` 사용자 + insecure SSH 키 + 암호 없는 sudo를
+설정하고 `.box`로 패키징해야 한다. 버전이 다르면 SOC는 어차피 안 되고(22.04 필수), 이 준비가
+그냥 박스 1회 다운로드보다 더 오래 걸리기 쉽다. → **해법 1(오프라인 시드)을 권장**한다.
+
 ## 설치 시간 예상 (lite)
 
 도미넌트 비용은 **① SOC 컨테이너 이미지(~6GB, 1회)** 와 **② Windows 박스 빌드(1회)** 다.
@@ -150,6 +202,7 @@ $env:RANGE_BOXVER_KALI = '2025.4.0'     # kali 머신을 이 버전으로
 |---|---|---|---|
 | Rocky | 8 | ✅ 그대로 재사용 | `bento/rockylinux-8` 일치 |
 | Ubuntu | 22.04 | ✅ 그대로 재사용 | `bento/ubuntu-22.04` 일치 |
+| Ubuntu | **24.04** | ⚠️ 타깃만 | SOC로는 비권장(22.04 기준으로 테스트됨). 타깃(.30)으로는 `RANGE_BOX_UBUNTU=<내 24.04 박스>`로 매핑 가능. SOC는 22.04 유지. |
 | Ubuntu | **18.04** | ⚠️ SOC 불가 | SOC는 **22.04 필수**(ansible-core 2.17 = Python 3.10). 18.04(Python 3.6)로는 SOC 프로비저닝이 깨진다. 타깃(.30)으로도 박스 이름이 달라 자동 재사용 안 됨 → 22.04가 받아진다. |
 | Kali | 2025.4 | ✅ 그대로 재사용 | `kalilinux/rolling`은 롤링 단일 박스, 버전 무관(lite) |
 | Windows | 2008 R2 | ✅ 빌드 가능 | Packer 템플릿 2008 R2 전용. 7/2016 ISO는 이 템플릿으로 빌드 불가 |

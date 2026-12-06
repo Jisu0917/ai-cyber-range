@@ -102,15 +102,60 @@ function Select-BoxVersion([string]$name) {
     return $vers[$idx]
 }
 
-function Save-BoxChoice([string]$cacheRoot, [string]$machine, [string]$version) {
-    # 선택한 버전을 _cache\box-choices.env 에 저장 → env.ps1 이 매 세션 RANGE_BOXVER_<MACHINE> 로 로드.
+function Set-BoxChoiceLine([string]$cacheRoot, [string]$key, [string]$value) {
+    # _cache\box-choices.env 에 KEY=VALUE 한 줄을 쓰고(기존 같은 KEY는 교체) 현재 세션 env 에도 반영.
+    # env.ps1 이 매 세션 이 파일을 로드하므로 prepare 의 선택이 setup(다른 프로세스)까지 이어진다.
     $file = Join-Path $cacheRoot 'box-choices.env'
-    $key = "RANGE_BOXVER_" + $machine.ToUpper()
     $lines = @()
-    if (Test-Path $file) { $lines = @(Get-Content $file | Where-Object { $_ -notmatch "^\s*$key\s*=" }) }
-    if ($version) { $lines += "$key=$version" }
+    if (Test-Path $file) { $lines = @(Get-Content $file | Where-Object { $_ -notmatch "^\s*$([regex]::Escape($key))\s*=" }) }
+    if ($value) { $lines += "$key=$value" }
     Set-Content -Path $file -Value $lines -Encoding ASCII
-    Set-Item -Path "Env:$key" -Value $version
+    Set-Item -Path "Env:$key" -Value $value
+}
+
+function Save-BoxChoice([string]$cacheRoot, [string]$machine, [string]$version) {
+    # 머신별 box 버전 선택 → RANGE_BOXVER_<MACHINE>
+    Set-BoxChoiceLine $cacheRoot ("RANGE_BOXVER_" + $machine.ToUpper()) $version
+}
+
+function Save-BoxName([string]$cacheRoot, [string]$machine, [string]$boxName) {
+    # 머신별 box 이름 지정(기존 박스를 역할에 매핑) → RANGE_BOX_<MACHINE>
+    Set-BoxChoiceLine $cacheRoot ("RANGE_BOX_" + $machine.ToUpper()) $boxName
+}
+
+function Select-BoxForMachine([string]$machine, [string]$defaultBox) {
+    # 로컬에 있는 vmware_desktop 박스들 중에서 이 머신에 쓸 박스를 고르게 한다(이름이 달라도 OK).
+    # 반환값: ''=기본 박스 사용 / '<box 이름>'=이 박스를 이 머신에 매핑
+    $boxes = @((vagrant box list 2>$null) | Where-Object { $_ -match '\(vmware_desktop' } |
+        ForEach-Object { ($_ -split '\s+\(')[0].Trim() } | Sort-Object -Unique)
+    if ($boxes.Count -eq 0) { return '' }
+    # 기본 박스가 이미 있으면 굳이 묻지 않는다
+    if ($boxes -contains $defaultBox) { return '' }
+    Write-Warn2 "$machine : 기본 박스 '$defaultBox' 가 없습니다. 로컬 박스 중에서 쓰거나 새로 받으세요."
+    for ($i = 0; $i -lt $boxes.Count; $i++) { Write-Host ("    [{0}] {1}" -f ($i + 1), $boxes[$i]) }
+    Write-Host     "    [n] 기본 박스 '$defaultBox' 새로 다운로드"
+    $ans = Read-Host "  번호 선택 (엔터=n)"
+    if ($ans -match '^\d+$') {
+        $idx = [int]$ans - 1
+        if ($idx -ge 0 -and $idx -lt $boxes.Count) { Write-Ok "$machine → $($boxes[$idx]) 매핑"; return $boxes[$idx] }
+    }
+    return ''
+}
+
+function Get-SeedFileName([string]$boxName) {
+    # 'bento/ubuntu-22.04' -> 'bento__ubuntu-22.04.box'
+    return (($boxName -replace '[\\/]', '__') + '.box')
+}
+
+function Import-SeedBox([string]$seedDir, [string]$boxName) {
+    # 오프라인 박스 시드 폴더(USB/공유폴더)에 <박스이름>.box 가 있으면 그걸로 box 를 추가한다.
+    # 추가 시 이름을 직접 지정하므로 항상 기대한 이름(예: bento/ubuntu-22.04)으로 들어온다 → 이름 불일치/다운로드 없음.
+    if (-not $seedDir -or -not (Test-Path $seedDir)) { return $false }
+    $file = Join-Path $seedDir (Get-SeedFileName $boxName)
+    if (-not (Test-Path $file)) { return $false }
+    Write-Ok "$boxName : 오프라인 박스 발견 → 가져오기 (다운로드 안 함)"
+    Invoke-Native 'vagrant' @('box', 'add', $boxName, $file, '--provider', 'vmware_desktop', '--force')
+    return $true
 }
 
 function Show-StepTimes {

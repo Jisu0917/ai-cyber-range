@@ -102,13 +102,18 @@ Vagrant.configure("2") do |config|
 
   MACHINES.each do |name, m|
     config.vm.define name, autostart: false do |node|
-      node.vm.box         = m[:box]
+      # Box name resolution:
+      #   RANGE_BOX_<NAME> lets a student map an EXISTING local box (different name/distro) to
+      #   this role, instead of downloading the default. e.g. RANGE_BOX_KALI=mykali/2025.4
+      box_override = ENV["RANGE_BOX_#{name.upcase}"]
+      node.vm.box  = (box_override.nil? || box_override.empty?) ? m[:box] : box_override
       # Box version resolution, in order:
       #   1) RANGE_BOXVER_<NAME> (per-machine choice from prepare.ps1 Select-BoxVersion) - highest
-      #   2) pinned m[:version] when PIN_BOXVER is on (standard, reproducible)
-      #   3) unset (lite): Vagrant uses whatever version of this box is present locally
+      #   2) pinned m[:version] when PIN_BOXVER is on (standard) AND the box name is NOT overridden
+      #      (a version pinned for the default box is meaningless for a different box)
+      #   3) unset (lite / overridden): Vagrant uses whatever version of this box is present locally
       chosen_ver = ENV["RANGE_BOXVER_#{name.upcase}"]
-      chosen_ver = m[:version] if (chosen_ver.nil? || chosen_ver.empty?) && PIN_BOXVER
+      chosen_ver = m[:version] if (chosen_ver.nil? || chosen_ver.empty?) && PIN_BOXVER && (box_override.nil? || box_override.empty?)
       node.vm.box_version = chosen_ver if chosen_ver && !chosen_ver.empty?
       # Renaming a Windows guest forces a reboot; the Windows target keeps the box's name.
       node.vm.hostname    = "range-#{name}" unless m[:role] == :win_target
