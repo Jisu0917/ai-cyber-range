@@ -20,6 +20,11 @@
   Shuffle 승인 UI: https://<실습망>.10:3443     (CLI 대신 웹에서 승인해도 된다)
   계정은 호스트의 soc\secrets\ACCESS-*.txt 에 있다. 자체서명 인증서라 브라우저 경고는 예외 처리.
 
+----- (선택) Slack 으로 알림/승인 -----
+  sudo ./04-slack-bridge.sh test     # Slack 토큰/채널 확인
+  sudo ./04-slack-bridge.sh          # 루프 실행: 승인 요청을 Slack 으로 알리고 ✅/❌ 로 승인/거부
+  설정 방법(토큰 발급·스코프)은 docs/11-slack-approval.md 참고. (soc\secrets 는 git 제외)
+
 * 차단 해제(실습 반복 시) 는 Rocky(타깃) 창의 터미널에서:
   sudo firewall-cmd --reload     # Active Response가 건 임시 차단 규칙을 한 번에 제거(서브넷 무관)
   # 특정 IP만 풀려면 (공격자 = Kali = <실습망>.20):
