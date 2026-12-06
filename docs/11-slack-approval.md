@@ -29,10 +29,17 @@ Wazuh 경보 → Shuffle(승인 대기) → [bridge] chat.postMessage → Slack 
 호스트(Windows)의 `soc/secrets/` 폴더에 두 파일을 한 줄로 만든다. (`soc/secrets/` 는
 `.gitignore` 로 제외됨 → 토큰은 절대 커밋되지 않는다.)
 
+주의 2가지(실제로 겪은 함정):
+- 토큰은 **OAuth & Permissions** 의 **Bot User OAuth Token = `xoxb-`** 여야 한다. Basic Information
+  의 App-Level Token(`xapp-`)을 넣으면 모든 웹 API 가 `not_allowed_token_type` 로 실패한다.
+- `slack_channel` 은 **채널 ID 권장**(`C...`). 워크스페이스에 따라 봇 토큰으로 `conversations.list`
+  (#이름 → ID 변환)이 막혀 있으면(`not_allowed_token_type`) 이름 대신 ID 를 넣어야 한다.
+  채널 ID: Slack 에서 채널 열기 → 상단 채널명 클릭 → 맨 아래 "채널 ID" 복사.
+
 ```powershell
-# C:\security-lab\ai-cyber-range 에서
-Set-Content -NoNewline soc\secrets\slack_bot_token 'xoxb-여기에-토큰'
-Set-Content -NoNewline soc\secrets\slack_channel   '#soc-alerts'   # 또는 채널 ID: C0123ABCD
+# C:\security-lab\ai-cyber-range 에서 (경로를 절대경로로 주면 더 확실)
+Set-Content -NoNewline "C:\security-lab\ai-cyber-range\soc\secrets\slack_bot_token" 'xoxb-여기에-토큰'
+Set-Content -NoNewline "C:\security-lab\ai-cyber-range\soc\secrets\slack_channel"   'C0123ABCD'  # 채널 ID 권장
 ```
 
 ## 3) 실행 (SOC 에서)
