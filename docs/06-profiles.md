@@ -61,6 +61,45 @@ lite 컨테이너 메모리 (부하 후):
 | wazuh.dashboard | 0.18 GiB / 768 MiB | 0.17 GiB / 1 GiB |
 | Shuffle 나머지 4개 | 0.16 GiB | 약 0.2 GiB |
 
+## 빠른 시작: 이미 가진 박스/ISO 재사용 (다운로드 시간 단축)
+
+대부분의 학생은 Rocky/Ubuntu/Kali Vagrant 박스를 이미 가지고 있다. **lite에서는 박스 버전을
+고정하지 않으므로(기본), 로컬에 같은 이름의 박스가 있으면 버전과 무관하게 그대로 재사용**하고
+다운로드를 건너뛴다. standard는 재현성을 위해 정확한 버전을 고정(다운로드)한다.
+
+| 변수 | 값 | 효과 |
+|---|---|---|
+| `RANGE_PIN_BOXVER` | `on`, `off` | 박스 버전 고정. 미지정 시 프로필 기본(**standard=on, lite=off**) |
+| `RANGE_WIN_ISO` | ISO 전체 경로 | 내 2008 R2 ISO로 Windows 박스 빌드 (파일명 무관) |
+| `RANGE_ISO_SHA256` | 해시 또는 `none` | Windows ISO 체크섬. `RANGE_WIN_ISO` 지정 시 자동 `none`(검증 생략) |
+
+```powershell
+# 리눅스 박스: lite는 자동으로 로컬 박스 재사용(다운로드 생략)
+$env:RANGE_PROFILE = 'lite'
+powershell -ExecutionPolicy Bypass -File .\scripts\prepare.ps1 -Profile lite
+#   -> "bento/rockylinux-8 로컬 박스 재사용(버전 무관) → 다운로드 건너뜀"
+
+# 내 Windows 2008 R2 ISO로 박스 빌드 (ISO 재다운로드 없이)
+$env:RANGE_WIN_ISO = 'D:\MyISOs\Win2008R2.iso'
+powershell -ExecutionPolicy Bypass -File .\scripts\build-win2008r2.ps1 -AddBox
+
+# standard처럼 버전을 고정하고 싶으면(재현성):
+$env:RANGE_PIN_BOXVER = 'on'
+```
+
+### 버전이 학생마다 달라도 되나?
+- **리눅스(Rocky/Ubuntu/Kali): 대체로 OK.** 프로비저닝은 배포판 계열(Ubuntu 22.04 / Rocky 8 /
+  Kali rolling)을 대상으로 하지, 정확한 point 버전에 묶여 있지 않다. 패치/마이너 버전 차이는 무방.
+  단 **메이저가 다르면(예: Ubuntu 24.04, Rocky 9) 패키지·파이썬 차이로 깨질 수 있다** → 같은
+  메이저/계열 박스를 쓴다.
+- **Windows: 버전이 자유롭지 않다.** Packer 템플릿(`Autounattend.xml`, `guest_os_type`,
+  드라이버)이 **2008 R2 전용**이라, 학생이 가진 Windows 7/2016 ISO는 이 템플릿으로 그대로
+  빌드되지 않는다. → **2008 R2 ISO(빌드/에디션 무관)** 로 빌드하거나, 강사 배포 box(`-WindowsBox`)를
+  받는다. 다른 Windows 버전을 쓰려면 별도 템플릿이 필요하다.
+- 이미 **설치된(Vagrant가 아닌) VM**은 Vagrant가 바로 가져다 쓸 수 없다. Vagrant 박스로
+  패키징(`vagrant package`)했거나 `.box` 파일이 있으면 `vagrant box add <이름> <.box>`로 등록해
+  재사용한다.
+
 ## 16 GB 노트북에서 들어가는가 (추정)
 
 - 실측: VM 비용은 할당량과 같다(8.4 ≈ 8.5 GB). vmware-vmx 프로세스 자체는 0.2 GB.

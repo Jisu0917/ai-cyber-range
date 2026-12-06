@@ -41,7 +41,9 @@ variable "box_path" {
 
 source "vmware-iso" "win2008r2" {
   iso_url      = var.iso_path
-  iso_checksum = "sha256:${var.iso_sha256}"
+  # "none" skips verification (a student building from their own 2008 R2 ISO, whose hash differs
+  # from the instructor's pinned value). build-win2008r2.ps1 passes iso_sha256=none in that case.
+  iso_checksum = var.iso_sha256 == "none" ? "none" : "sha256:${var.iso_sha256}"
 
   vm_name              = "range-win2008r2"
   guest_os_type        = "windows7srv-64"

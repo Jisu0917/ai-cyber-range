@@ -27,6 +27,15 @@ New-Item -ItemType Directory -Force (Split-Path $script:RangeLog) | Out-Null
 $Profile = Resolve-Profile $Profile
 $env:RANGE_PROFILE = $Profile
 
+# Box version pinning mirrors the Vagrantfile: standard pins exact versions (reproducible),
+# lite reuses whatever version of each box the student already has (no re-download).
+# Override: RANGE_PIN_BOXVER=on|off.
+$Pin = switch ($env:RANGE_PIN_BOXVER) {
+    'on'    { $true }
+    'off'   { $false }
+    default { $Profile -ne 'lite' }
+}
+
 # box 목록 (Vagrantfile 과 같은 버전으로 고정)
 $Boxes = @(
     @{ name = 'bento/ubuntu-22.04'; version = '202510.26.0' },
@@ -92,11 +101,21 @@ try {
         Invoke-Native 'vagrant' @('plugin', 'install', 'vagrant-vmware-desktop')
     }
 
-    Invoke-Timed '4. box 다운로드 (약 7GB, 가장 오래 걸림)' {
+    $boxStep = if ($Pin) { '4. box 다운로드 (약 7GB, 가장 오래 걸림)' } else { '4. box 준비 (로컬 박스 재사용, 버전 무관)' }
+    Invoke-Timed $boxStep {
         $have = vagrant box list 2>$null
         foreach ($b in $Boxes) {
-            if ($have -match ([regex]::Escape($b.name) + '\s+\(vmware_desktop, ' + [regex]::Escape($b.version))) { Write-Ok "$($b.name) $($b.version) 이미 있음"; continue }
-            Invoke-Native 'vagrant' @('box', 'add', $b.name, '--box-version', $b.version, '--provider', 'vmware_desktop', '--architecture', 'amd64')
+            if ($Pin) {
+                # standard: 정확한 버전으로 고정 (없으면 그 버전 다운로드)
+                if ($have -match ([regex]::Escape($b.name) + '\s+\(vmware_desktop, ' + [regex]::Escape($b.version))) { Write-Ok "$($b.name) $($b.version) 이미 있음"; continue }
+                Invoke-Native 'vagrant' @('box', 'add', $b.name, '--box-version', $b.version, '--provider', 'vmware_desktop', '--architecture', 'amd64')
+            }
+            else {
+                # lite: 버전 무관하게 로컬에 같은 이름 박스가 있으면 그대로 재사용 → 다운로드 생략
+                if ($have -match ([regex]::Escape($b.name) + '\s+\(vmware_desktop')) { Write-Ok "$($b.name) 로컬 박스 재사용(버전 무관) → 다운로드 건너뜀"; continue }
+                Write-Warn2 "$($b.name) 로컬에 없음 → 최신 버전 다운로드"
+                Invoke-Native 'vagrant' @('box', 'add', $b.name, '--provider', 'vmware_desktop', '--architecture', 'amd64')
+            }
         }
         # Windows 타깃용 Wazuh 에이전트 MSI (2008 R2 는 TLS 1.2 가 없어 VM 안에서 못 받는다 - 07 문서)
         $msi = Join-Path $lab '_cache\downloads\wazuh-agent-4.14.11-1.msi'
@@ -111,7 +130,7 @@ try {
         $wb = if ($WindowsBox) { $WindowsBox } else { Join-Path $lab '_cache\boxes\win2008r2-vmware.box' }
         if ($have -match 'range/win2008r2') { Write-Ok 'range/win2008r2 이미 있음' }
         elseif (Test-Path $wb) { Invoke-Native 'vagrant' @('box', 'add', 'range/win2008r2', $wb, '--provider', 'vmware_desktop', '--force') }
-        else { Write-Warn2 "Windows box 없음 → 시나리오 B 전에 강사 배포 box 를 -WindowsBox 로 지정하거나, ISO 로 scripts\build-win2008r2.ps1 실행" }
+        else { Write-Warn2 "Windows box 없음 → (a) 강사 배포 box:  -WindowsBox <경로>   또는   (b) 내 2008 R2 ISO 로 빌드:  `$env:RANGE_WIN_ISO='<내 ISO 경로>'; scripts\build-win2008r2.ps1 -AddBox" }
     }
 
     if (-not $SkipSoc) {
