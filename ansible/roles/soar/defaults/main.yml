@@ -1,5 +1,12 @@
 ---
-# Wazuh rules that start the approval workflow (all level 10):
-#   Linux   - sshd brute force / multiple auth failures (5712, 5720, 5763), PAM multiple fails (5551)
-#   Windows - Multiple Windows Logon Failures (60204), for RDP/SMB brute force in scenario B
-soar_rule_ids: "5712,5720,5763,5551,60204"
+# Wazuh rules that start the approval workflow. These are the THROTTLE rules defined in
+# files/soar_throttle.xml (installed into the manager by this role), not the built-in
+# brute-force rules directly: the built-ins (5712/5720/5763/5551 Linux, 60204 Windows) re-fire
+# on every batch of failures during an attack, which flooded Shuffle with one execution per
+# alert and saturated the SOC. 100200/100201 fire once per incident (ignore window) so one
+# attack opens a single approval. To widen coverage, add the brute-force rule id to the right
+# <if_sid> in files/soar_throttle.xml rather than listing the built-in here.
+soar_rule_ids: "100200,100201"
+# Seconds the throttle rules suppress themselves after firing (kept in sync with the ignore=
+# window in files/soar_throttle.xml; documented here for operators).
+soar_throttle_seconds: 120

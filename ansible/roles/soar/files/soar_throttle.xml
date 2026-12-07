@@ -1,0 +1,40 @@
+<!--
+  SOAR throttle rules: collapse a brute-force BURST into ONE trigger per incident.
+
+  Why: the built-in brute-force rules (5712 sshd, 60204 Windows) re-fire on every batch of
+  failures while an attack is ongoing, and the Wazuh -> Shuffle integration fires the webhook per
+  alert. One hydra run opened dozens of Shuffle executions and spawned a worker container per
+  execution, saturating the SOC and stalling approved executions in EXECUTING (the block never
+  applied).
+
+  Fix: these rules reproduce the built-in brute-force trigger (frequency of auth failures from
+  one source), but add ignore= so the rule suppresses itself for a window after firing. The
+  integration is pointed at 100200/100201 (see soar_rule_ids) instead of the noisy built-ins, so
+  it opens a SINGLE approval per incident. The underlying 5710/5712/... alerts still appear in the
+  dashboard; only the SOAR/Slack/block path is throttled.
+
+  Design note: we chain with <if_matched_sid> + <frequency> (a correlation rule, like the built-in
+  5712 itself), NOT <if_sid> off the 5712 composite - a child rule under a frequency rule did not
+  re-fire reliably (verified: 5712 fired 4x in a burst, an <if_sid>5712 child fired 0x). ignore is
+  per-rule (fits this lab's single attacker); adjust the window (seconds) to taste.
+-->
+<group name="local,soar,">
+
+  <!-- Linux: 8+ SSH auth failures from one source in 120s = brute-force incident.
+       5710 (invalid-user attempt) is what the lab attack generates; widen with
+       <if_matched_group>authentication_failures</if_matched_group> if attacking valid accounts. -->
+  <rule id="100200" level="12" frequency="8" timeframe="120" ignore="120">
+    <if_matched_sid>5710</if_matched_sid>
+    <same_source_ip />
+    <description>SOAR: SSH brute-force incident from $(srcip) (throttled - 1 per 120s)</description>
+    <group>soar_trigger,authentication_failures,</group>
+  </rule>
+
+  <!-- Windows (scenario B): repeated logon failures (4625 -> 60122) = brute-force incident. -->
+  <rule id="100201" level="12" frequency="8" timeframe="120" ignore="120">
+    <if_matched_sid>60122</if_matched_sid>
+    <description>SOAR: Windows logon brute-force incident (throttled - 1 per 120s)</description>
+    <group>soar_trigger,</group>
+  </rule>
+
+</group>

@@ -46,7 +46,7 @@ SHUFFLE = f"http://{LAB_IP}:5001"
 WF_NAME = "range-auto-block (Wazuh -> ML -> approval -> Active Response)"
 # Bump when build_workflow() changes: import updates an existing workflow whose description
 # lacks this marker (and reuses its webhook id so the ossec.conf hook_url stays valid).
-WF_VERSION = "v7-uname-branch"
+WF_VERSION = "v9-ml-timeout"
 SECRETS = "/vagrant/soc/secrets"
 
 
@@ -123,6 +123,10 @@ def build_workflow(hook_id: str | None = None) -> dict:
             p("url", f"http://{LAB_IP}:8000/report"),
             p("headers", f"X-API-Key: {ml_key}\nContent-Type: application/json"),
             p("body", '{"srcip": "' + lin_ip + '", "winip": "' + win_ip + '", "minutes": 5}'),
+            # 15s (not the HTTP app's default 5s): the ml-api cold start loads the model on the
+            # first /report after a container (re)start and can take ~7-8s, which tripped a
+            # ReadTimeout and stalled the execution at ml_report. 15s rides out that cold start.
+            p("timeout", "15"),
             p("verify", "false")], 200),
         http_action(ids["auth"], "wazuh_auth", "POST", [
             p("url", f"https://{LAB_IP}:55000/security/user/authenticate?raw=true"),
