@@ -80,6 +80,35 @@ function Ensure-Vagrant([string]$lab) {
     Write-Ok ("Vagrant 설치됨: " + ((vagrant --version) -replace 'Vagrant ', ''))
 }
 
+function Ensure-VagrantOnPath {
+    # 설치는 됐는데 새 PowerShell 창의 PATH 에 vagrant 가 아직 안 잡힌 경우(설치 직후 반영 전) 대응:
+    # 알려진 설치 폴더를 찾아 이 세션 PATH 에 추가한다. 그래도 없으면 명확한 안내로 중단.
+    if (Get-Command vagrant -ErrorAction SilentlyContinue) { return }
+    foreach ($b in 'C:\Program Files\Vagrant\bin', 'C:\HashiCorp\Vagrant\bin') {
+        if (Test-Path (Join-Path $b 'vagrant.exe')) { $env:PATH = "$b;$env:PATH"; break }
+    }
+    if (Get-Command vagrant -ErrorAction SilentlyContinue) {
+        Write-Ok ("vagrant 경로 자동 추가: " + (Get-Command vagrant).Source)
+    }
+    else {
+        throw 'vagrant 명령을 찾을 수 없습니다 → 먼저 prepare.ps1 로 설치하거나, 새 PowerShell 창에서 다시 실행하세요.'
+    }
+}
+
+function Ensure-GuestSyncedFolder([string]$machine, [string]$probe) {
+    # VMware 에서 VM 을 손으로(또는 외부에서) 먼저 켜면, vagrant 가 부팅 과정을 건너뛰어
+    # 공유폴더(/vagrant)나 업로드된 파일이 게스트에 없어 프로비저닝이 깨진다(예: ansible 플레이북 못 찾음).
+    # 해당 VM 이 이미 running 인데 게스트에 probe 경로가 없으면 reload 로 다시 부팅해 바로잡는다.
+    # (꺼져 있으면 아무것도 안 함: 이후 'vagrant up' 이 vagrant 통제 하에 정상 부팅한다.)
+    $st = (& vagrant status $machine 2>$null | Out-String)
+    if ($st -notmatch "(?m)^\s*$([regex]::Escape($machine))\s+running") { return }
+    & vagrant ssh $machine -c "test -e $probe" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn2 "$machine 이(가) vagrant 밖에서 켜진 것 같습니다(공유폴더/업로드 누락) → reload 로 바로잡습니다."
+        Invoke-Native 'vagrant' @('reload', $machine)
+    }
+}
+
 function Get-BoxVersions([string]$name) {
     # 로컬에 설치된 이 box(vmware_desktop)의 버전 목록
     $list = (vagrant box list 2>$null) | Where-Object { $_ -match ([regex]::Escape($name) + '\s+\(vmware_desktop,') }

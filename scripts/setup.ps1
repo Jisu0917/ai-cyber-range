@@ -33,6 +33,8 @@ $vagrantDir = Join-Path $env:RANGE_ROOT 'vagrant'
 
 Push-Location $vagrantDir
 try {
+    Ensure-VagrantOnPath   # 새 창에서 vagrant 가 PATH 에 없으면 자동 탐지해 추가 (없으면 안내 후 중단)
+
     if ($Stop) {
         Invoke-Timed '실습 종료 (모든 VM 정상 종료)' { Invoke-Native 'vagrant' @('halt') }
         Show-StepTimes; return
@@ -53,10 +55,14 @@ try {
     }
 
     Invoke-Timed '2. SOC 켜기 + 설치 확인 (Wazuh, Shuffle, ML API)' {
+        # VM 을 손으로 미리 켜면 공유폴더(/vagrant)가 안 붙어 ansible 플레이북을 못 찾는다 → 자동 복구.
+        Ensure-GuestSyncedFolder 'soc' '/vagrant/ansible/soc.yml'
         Invoke-Native 'vagrant' @('up', 'soc', '--provision')
     }
 
     Invoke-Timed '3. Kali (공격 VM) 켜기' {
+        # Kali 도 손으로 미리 켜면 업로드된 스크립트(/vagrant/scripts)가 없을 수 있다 → 자동 복구.
+        Ensure-GuestSyncedFolder 'kali' '/vagrant/scripts'
         Invoke-Native 'vagrant' @('up', 'kali')
     }
 
@@ -99,6 +105,7 @@ try {
     Write-Host "  Shuffle        : https://$net.10:3443   (계정: soc\secrets\ACCESS-shuffle.txt)"
     Write-Host "  공격 VM 접속   : cd vagrant; vagrant ssh kali   (GUI 는 VM 창에서 바로 터미널)"
     Write-Host "  실습 종료      : .\scripts\setup.ps1 -Stop"
+    Write-Host "  [안내] VM 은 VMware 에서 손으로 켜지 마세요. 이 스크립트(vagrant)가 켜야 공유폴더·네트워크가 제대로 붙습니다." -ForegroundColor DarkYellow
     Write-Host "  로그           : $script:RangeLog"
 }
 catch {
