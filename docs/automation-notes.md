@@ -26,6 +26,7 @@
 | 15 | Wazuh 에이전트 (5d) | `vagrant provision soc`(등록 비밀번호) → `vagrant up rocky --provision`(셸 프로비저너 `install-wazuh-agent.sh`) → Kali에서 `attack-ssh-bruteforce.sh` → SOC에서 `verify-agents.sh` (7/7) | **SOC를 먼저** 프로비저닝해야 한다(비밀번호 파일이 없으면 타깃 프로비저닝이 멈춤). 타깃은 패키지 설치에 인터넷(NAT)이 필요하다. Rocky 설치 3.8분 |
 | 16 | ML API (7) | `vagrant provision soc` (ml_api 역할: `ml/` 복사 → `docker compose build`로 모델 학습 → `up -d` → `/health` 대기) → `verify-ml.sh` (9/9) | 이미지를 처음 빌드할 때 PyPI에서 패키지를 받는다(약 1~2분, 인터넷 필요). 오프라인 묶음에는 `range/ml-api:1.0.0` 이미지를 넣는다. 상세: [07-ml-api.md](07-ml-api.md) |
 | 17 | SOAR 연동 (8) | `vagrant provision soc` (soar 역할: `shuffle-soar.py import`로 워크플로+웹훅 생성 → 매니저 conf에 Shuffle `<integration>` 추가 → 바뀌면 매니저 **force-recreate**). 공격 후 `soar-approve.sh yes`로 승인 → Rocky에서 `check-block.sh`, Kali에서 `reach-test.sh` | Shuffle이 켜져 있어야 함. Wazuh 경보(레벨 10: 리눅스 5712/5720/5763/5551, Windows **60204**) → Shuffle → ML 보고서 → 사람 승인 → Active Response. 승인 후 경보 에이전트 OS로 **리눅스=firewalld-drop / Windows=netsh** 자동 분기(둘 다 매니저 기본 명령). 분기 조건과 Windows 경보 IP(`data.win.eventdata.ipAddress`) 주의점은 TS-027 참고. 시나리오 A(Rocky SSH)·B(Windows SMB) 양쪽 검증 완료. 워크플로를 바꿀 때는 `WF_VERSION`을 올리면 `import`가 웹훅 ID를 유지한 채 갱신한다. 승인은 사람만 한다(사용자 결정). 상세: [08-soar.md](08-soar.md) |
+| 18 | 접근통제 (12, 옵트인) | `$env:RANGE_ACCESS_CONTROL='on'` → `vagrant up soc --provision`(켜져 있으면 `reload`). vault·keycloak 역할이 SOC에 Vault(시크릿)·Keycloak(OIDC SSO)을 Docker로 올린다. 검증: `verify-access-control.sh` | **기본 off**(끄면 두 역할 skip → 기존 동작·멱등성 그대로, 신규 컨테이너 0개). Keycloak(실측 ~600 MiB)·Vault(~40–90 MiB)는 SOC VM 안에서 돌아 **호스트 RAM은 그대로**, lite SOC 게스트 여유가 약 2.2 → 1.1 GB로 준다. 실측 검증: on `changed=0`, off 회귀 `changed=0`, verify 11/11, Wazuh SSO 로그인 확인. 상세: [12-access-control.md](12-access-control.md) |
 
 ### 원클릭 E2E 검증 결과 (2026-12-04, standard, 이 노트북)
 
@@ -282,6 +283,9 @@
 | ML 모델은 합성 데이터로 이미지 빌드 때 학습 (시드 고정) | 실습 환경에는 실제 정상 트래픽 기록이 없다. 빌드 때 학습하면 모델 파일을 저장소에 넣지 않아도 누구나 같은 모델을 얻는다 |
 | ML API가 인덱서를 직접 조회 | Shuffle은 출발지 IP만 넘기면 된다. 5분 창의 특징을 Shuffle 워크플로에서 계산하지 않아도 된다 |
 | AI 요약 대신 규칙 기반 보고서 | 사용자 결정(시간 제약). 무료 LLM 의존과 외부 전송도 없어진다 |
+| 접근통제(Keycloak+Vault)는 기본 off + 플래그 on | lite SOC 6GB는 이미 빠듯하다(여유 ~2.2GB, 실측 E.6). Keycloak JVM이 ~0.5–0.7GB를 더 쓰므로 모든 VM 동시 기동은 무리. 끄면 두 역할이 skip돼 기존 동작·멱등성이 그대로다(바이트 단위 무변경) |
+| Vault를 소비자(스크립트)에 넣되 파일 폴백 유지 | 기존 파일 생성 로직을 소스 오브 트루스로 두고 Vault에 시드(additive). 스크립트는 `VAULT_ADDR/TOKEN` 있으면 Vault, 없으면 파일. off 경로와 멱등성이 깨지지 않는다 |
+| 타깃 취약점 주입은 공개 레포에 넣지 않음 | 공개 레포는 인프라+방어(블루팀)만. Keycloak/Vault는 블루팀 기술이라 공개 레포가 맞다. 공격 타깃 취약점은 비공개 전략 레포 전용 |
 
 ---
 

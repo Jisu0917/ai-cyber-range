@@ -1,0 +1,224 @@
+---
+# HashiCorp Vault on Docker (access control opt-in; gated by range_access_control in soc.yml).
+# Flow: render config/compose -> up -> init once (store 1 unseal key + root token, root-only)
+#       -> auto-unseal -> enable KV v2 -> generate access-control secrets -> seed soc/secrets
+#       into Vault -> install a reboot auto-unseal service.
+# Secrets are never logged (no_log) and the key/token files are git-ignored (soc/secrets) or
+# VM-local root-only (/opt/range/vault).
+
+- name: Vault directories (VM-local, root only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop:
+    - "{{ vault_dir }}"
+    - "{{ vault_dir }}/config"
+
+# World-readable on purpose: the container runs Vault as its unprivileged 'vault' user, which
+# must read this bind-mounted file (0640 root -> "permission denied", crash loop). No secrets here.
+- name: Render Vault config
+  ansible.builtin.template:
+    src: /vagrant/soc/vault/config.hcl.j2
+    dest: "{{ vault_dir }}/config/vault.hcl"
+    mode: "0644"
+
+- name: Render Vault docker-compose.yml
+  ansible.builtin.template:
+    src: /vagrant/soc/vault/docker-compose.yml.j2
+    dest: "{{ vault_dir }}/docker-compose.yml"
+    mode: "0600"
+
+- name: Check the Vault image
+  ansible.builtin.command: docker image inspect hashicorp/vault:{{ vault_version }}
+  register: vault_img
+  changed_when: false
+  failed_when: false
+
+- name: Pull the Vault image if missing
+  ansible.builtin.command: docker pull hashicorp/vault:{{ vault_version }}
+  when: vault_img.rc != 0
+
+- name: Start Vault
+  ansible.builtin.command: docker compose up -d
+  args:
+    chdir: "{{ vault_dir }}"
+  register: vault_up
+  changed_when: vault_up.stderr is search('Started|Recreated|Created')
+
+# Health returns 200 (init+unsealed), 501 (not initialized) or 503 (sealed) - all mean "up".
+- name: Wait for the Vault API
+  ansible.builtin.uri:
+    url: "http://{{ lab_ip }}:{{ vault_port }}/v1/sys/seal-status"
+    status_code: [200, 429, 472, 473, 501, 503]
+  register: vault_seal
+  until: vault_seal.status in [200, 429, 472, 473, 501, 503]
+  retries: 30
+  delay: 2
+
+- name: Initialize Vault (once, 1 key share)
+  ansible.builtin.uri:
+    url: "http://{{ lab_ip }}:{{ vault_port }}/v1/sys/init"
+    method: PUT
+    body_format: json
+    body: { secret_shares: 1, secret_threshold: 1 }
+    status_code: [200]
+  register: vault_init
+  when: not (vault_seal.json.initialized | default(false))
+  no_log: true
+
+- name: Store the unseal key and root token (VM-local, root only)
+  ansible.builtin.copy:
+    dest: "{{ item.path }}"
+    content: "{{ item.content }}"
+    mode: "0600"
+  loop:
+    - { path: "{{ vault_dir }}/unseal.key", content: "{{ vault_init.json.keys_base64[0] }}" }
+    - { path: "{{ vault_dir }}/root.token", content: "{{ vault_init.json.root_token }}" }
+  when: vault_init is not skipped
+  no_log: true
+
+- name: Mirror the unseal key and root token to soc/secrets (host share, git-ignored)
+  ansible.builtin.copy:
+    dest: "{{ range_secrets_dir }}/{{ item.name }}"
+    content: "{{ item.content }}"
+  loop:
+    - { name: vault_unseal_key, content: "{{ vault_init.json.keys_base64[0] }}" }
+    - { name: vault_root_token, content: "{{ vault_init.json.root_token }}" }
+  when: vault_init is not skipped
+  no_log: true
+
+# Re-runs (already initialized): read the stored key and token back from the VM-local files.
+- name: Read the stored unseal key and root token
+  ansible.builtin.slurp:
+    src: "{{ vault_dir }}/{{ item }}"
+  loop: [unseal.key, root.token]
+  register: vault_stored
+  no_log: true
+
+- name: Facts - unseal key and root token
+  ansible.builtin.set_fact:
+    vault_unseal_key: "{{ vault_stored.results[0].content | b64decode | trim }}"
+    vault_token: "{{ vault_stored.results[1].content | b64decode | trim }}"
+  no_log: true
+
+- name: Install the Vault helper scripts (VM-local)
+  ansible.builtin.copy:
+    src: "/vagrant/scripts/guest/{{ item.src }}"
+    dest: "{{ vault_dir }}/{{ item.dest }}"
+    remote_src: true
+    mode: "0750"
+  loop:
+    - { src: vault-unseal.sh, dest: unseal.sh }
+    - { src: vault-seed.sh, dest: vault-seed.sh }
+    - { src: vault-get.sh, dest: vault-get.sh }
+
+- name: Unseal Vault if sealed
+  ansible.builtin.command: "{{ vault_dir }}/unseal.sh"
+  environment:
+    VAULT_ADDR: "http://{{ lab_ip }}:{{ vault_port }}"
+    VAULT_UNSEAL_KEY_FILE: "{{ vault_dir }}/unseal.key"
+  register: vault_unseal
+  changed_when: "'unsealed' in vault_unseal.stdout and 'already' not in vault_unseal.stdout"
+
+- name: Check the KV v2 mounts
+  ansible.builtin.uri:
+    url: "http://{{ lab_ip }}:{{ vault_port }}/v1/sys/mounts"
+    headers: { X-Vault-Token: "{{ vault_token }}" }
+    return_content: true
+  register: vault_mounts
+  no_log: true
+
+- name: Enable KV v2 at secret/
+  ansible.builtin.uri:
+    url: "http://{{ lab_ip }}:{{ vault_port }}/v1/sys/mounts/secret"
+    method: POST
+    headers: { X-Vault-Token: "{{ vault_token }}" }
+    body_format: json
+    body: { type: kv, options: { version: "2" } }
+    status_code: [200, 204, 400]   # 400 = path already in use (re-run); treated as a no-op
+  register: kv_enable
+  when: "'secret/' not in (vault_mounts.json.data | default({})) and 'secret/' not in vault_mounts.json"
+  changed_when: (kv_enable.status | default(0)) in [200, 204]
+  no_log: true
+
+# ---- access-control secrets (generated once, soc/secrets; also seeded into Vault below) ----
+# Suffix guarantees Keycloak's password policy (upper/lower/digit/symbol); only '.','-','_'
+# are used (TS: '$' and quotes break compose/YAML). Client secrets are 40-hex.
+- name: Generate access-control secrets (once)
+  ansible.builtin.set_fact:
+    keycloak_admin_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/keycloak_admin_password chars=ascii_letters,digits length=20') }}.Aa9"
+    keycloak_demo_admin_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/keycloak_demo_admin_password chars=ascii_letters,digits length=16') }}.Aa9"
+    keycloak_demo_analyst_password: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/keycloak_demo_analyst_password chars=ascii_letters,digits length=16') }}.Aa9"
+    oidc_wazuh_client_secret: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/oidc_wazuh_client_secret chars=hexdigits length=40') | lower }}"
+    oidc_shuffle_client_secret: "{{ lookup('ansible.builtin.password', range_secrets_dir ~ '/oidc_shuffle_client_secret chars=hexdigits length=40') | lower }}"
+  no_log: true
+
+- name: Seed soc/secrets into Vault (idempotent)
+  ansible.builtin.command: "{{ vault_dir }}/vault-seed.sh {{ vault_seed_secrets | join(' ') }}"
+  args:
+    chdir: "{{ vault_dir }}"
+  environment:
+    VAULT_ADDR: "http://{{ lab_ip }}:{{ vault_port }}"
+    VAULT_TOKEN: "{{ vault_token }}"
+    RANGE_SECRETS: "{{ range_secrets_dir }}"
+  register: vault_seed
+  changed_when: "'changed:' in vault_seed.stdout"
+  no_log: true
+
+# ---- reboot auto-unseal service (Vault always boots sealed) ----
+- name: Install the reboot auto-unseal service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/range-vault-unseal.service
+    mode: "0644"
+    content: |
+      # managed by ansible (ai-cyber-range) - unseals Vault after a VM reboot
+      [Unit]
+      Description=Auto-unseal range Vault
+      After=docker.service
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      Environment=VAULT_ADDR=http://{{ lab_ip }}:{{ vault_port }}
+      Environment=VAULT_UNSEAL_KEY_FILE={{ vault_dir }}/unseal.key
+      ExecStart={{ vault_dir }}/unseal.sh
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=multi-user.target
+  register: unseal_unit
+
+- name: Enable the reboot auto-unseal service
+  ansible.builtin.systemd:
+    name: range-vault-unseal.service
+    enabled: true
+    daemon_reload: "{{ unseal_unit.changed }}"
+
+# ---- env file + human-readable access info ----
+- name: Write the Vault env file (root only; source before using vault-get.sh)
+  ansible.builtin.copy:
+    dest: "{{ vault_dir }}/range-vault.env"
+    mode: "0600"
+    content: |
+      export VAULT_ADDR=http://{{ lab_ip }}:{{ vault_port }}
+      export VAULT_TOKEN={{ vault_token }}
+  no_log: true
+
+- name: "Write access info (host path: ai-cyber-range/soc/secrets/ACCESS-vault.txt)"
+  ansible.builtin.copy:
+    dest: "{{ range_secrets_dir }}/ACCESS-vault.txt"
+    content: |
+      Vault UI/API : http://{{ lab_ip }}:{{ vault_port }}   (lab network only, HTTP)
+        root token : soc/secrets/vault_root_token  (lab root token; rotate for anything real)
+        unseal key : soc/secrets/vault_unseal_key  (1 share; also /opt/range/vault/unseal.key)
+      KV v2 path   : secret/range/<name>   (e.g. secret/range/slack_bot_token)
+      On the SOC   : source /opt/range/vault/range-vault.env ; /opt/range/vault/vault-get.sh slack_bot_token
+      Reboot       : range-vault-unseal.service auto-unseals (Vault boots sealed)
+  no_log: true
+
+- name: Vault access info
+  ansible.builtin.debug:
+    msg:
+      - "Vault : http://{{ lab_ip }}:{{ vault_port }}  (token/key: ai-cyber-range/soc/secrets/vault_*, ACCESS-vault.txt)"
+      - "KV    : secret/range/<name>  seeded from soc/secrets"

@@ -1,0 +1,97 @@
+{
+  "realm": "range",
+  "enabled": true,
+  "sslRequired": "none",
+  "loginWithEmailAllowed": true,
+  "registrationAllowed": false,
+  "roles": {
+    "realm": [
+      { "name": "soc-admin",   "description": "SOC administrator - full access to Wazuh and Shuffle" },
+      { "name": "soc-analyst", "description": "SOC analyst - read-only / investigate" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "wazuh-dashboard",
+      "name": "Wazuh dashboard",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "{{ oidc_wazuh_client_secret }}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [ "https://{{ lab_ip }}/*", "https://{{ lab_ip }}/auth/openid/login" ],
+      "webOrigins": [ "https://{{ lab_ip }}" ],
+      "baseUrl": "https://{{ lab_ip }}",
+      "attributes": { "post.logout.redirect.uris": "https://{{ lab_ip }}/*" },
+      "defaultClientScopes": [ "openid", "profile", "email", "roles" ],
+      "protocolMappers": [
+        {
+          "name": "realm-roles-to-roles-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "shuffle",
+      "name": "Shuffle SOAR",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "{{ oidc_shuffle_client_secret }}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [ "https://{{ lab_ip }}:3443/*", "http://{{ lab_ip }}:5001/*" ],
+      "webOrigins": [ "https://{{ lab_ip }}:3443" ],
+      "baseUrl": "https://{{ lab_ip }}:3443",
+      "attributes": { "post.logout.redirect.uris": "https://{{ lab_ip }}:3443/*" },
+      "defaultClientScopes": [ "openid", "profile", "email", "roles" ],
+      "protocolMappers": [
+        {
+          "name": "realm-roles-to-roles-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "socadmin",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "socadmin@range.local",
+      "firstName": "SOC",
+      "lastName": "Admin",
+      "credentials": [ { "type": "password", "value": "{{ keycloak_demo_admin_password }}", "temporary": false } ],
+      "realmRoles": [ "soc-admin" ]
+    },
+    {
+      "username": "analyst",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "analyst@range.local",
+      "firstName": "SOC",
+      "lastName": "Analyst",
+      "credentials": [ { "type": "password", "value": "{{ keycloak_demo_analyst_password }}", "temporary": false } ],
+      "realmRoles": [ "soc-analyst" ]
+    }
+  ]
+}

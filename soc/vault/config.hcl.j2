@@ -1,0 +1,22 @@
+# Managed by ansible (ai-cyber-range). HashiCorp Vault - file storage backend.
+# Access control is OPT-IN (RANGE_ACCESS_CONTROL=on); nothing here runs by default.
+#
+# Lab use only. Vault is licensed under the BUSL-1.1 (non-production, non-competing);
+# an isolated teaching range qualifies. TLS is disabled because the listener is published
+# only on the lab network IP and loopback inside the SOC VM (see docker-compose, which binds
+# the host port to {{ lab_ip }} / 127.0.0.1 - never 0.0.0.0, never the NAT interface).
+ui = true
+disable_mlock = true
+
+# /vault/file: the image's entrypoint chowns this dir to the vault user (the container
+# runs Vault unprivileged), so a fresh named volume mounted here is writable.
+storage "file" {
+  path = "/vault/file"
+}
+
+listener "tcp" {
+  address     = "0.0.0.0:8200"
+  tls_disable = "true"
+}
+
+api_addr = "http://{{ lab_ip }}:{{ vault_port }}"

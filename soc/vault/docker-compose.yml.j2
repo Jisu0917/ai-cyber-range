@@ -1,0 +1,26 @@
+# Managed by ansible (ai-cyber-range). HashiCorp Vault {{ vault_version }}.
+# Only started when RANGE_ACCESS_CONTROL=on (soc.yml gates the vault role).
+# Changes from a plain Vault container:
+#   - published port bound to the lab IP and loopback only, not 0.0.0.0 / NAT (range convention)
+#   - file storage in a named volume (persists across reboots and container recreation)
+#   - mem_limit for the SOC RAM budget (docs/12-access-control.md)
+services:
+  vault:
+    image: hashicorp/vault:{{ vault_version }}
+    hostname: vault
+    restart: always
+    mem_limit: {{ vault_mem }}
+    cap_add:
+      - IPC_LOCK
+    command: server
+    environment:
+      - VAULT_ADDR=http://127.0.0.1:{{ vault_port }}
+    ports:
+      - "{{ lab_ip }}:{{ vault_port }}:8200"
+      - "127.0.0.1:{{ vault_port }}:8200"
+    volumes:
+      - ./config/vault.hcl:/vault/config/vault.hcl:ro
+      - vault_data:/vault/file    # entrypoint chowns /vault/file to the vault user
+
+volumes:
+  vault_data:

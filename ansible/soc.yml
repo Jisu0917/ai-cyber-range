@@ -12,7 +12,7 @@
   pre_tasks:
     - name: Profile in use
       ansible.builtin.debug:
-        msg: "profile={{ range_profile | default('standard') }} indexer_heap={{ wazuh_indexer_heap }} shuffle_enabled={{ shuffle_enabled | default(true) }} shuffle_os_heap={{ shuffle_opensearch_heap }}"
+        msg: "profile={{ range_profile | default('standard') }} indexer_heap={{ wazuh_indexer_heap }} shuffle_enabled={{ shuffle_enabled | default(true) }} shuffle_os_heap={{ shuffle_opensearch_heap }} access_control={{ range_access_control | default(false) }}"
   roles:
     - base
     - disk
@@ -21,3 +21,11 @@
     - shuffle
     - ml_api
     - soar
+    # Access control (Keycloak IdP/SSO + Vault secrets) is OPT-IN: RANGE_ACCESS_CONTROL=on.
+    # Default off -> both roles are skipped entirely, so the baseline is unchanged. vault runs
+    # after the secret-generating roles (it seeds their secrets); keycloak runs last (it needs
+    # vault's OIDC client secrets and the Wazuh/Shuffle services already up). See docs/12.
+    - role: vault
+      when: range_access_control | default(false) | bool
+    - role: keycloak
+      when: range_access_control | default(false) | bool

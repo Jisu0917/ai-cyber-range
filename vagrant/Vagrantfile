@@ -56,6 +56,15 @@ SOC_MEM  = Integer(ENV.fetch("RANGE_SOC_MEM", P[:soc].to_s))
 # 4 vCPU needs a host with 8+ threads; on a 4-thread CPU give the SOC 2.
 SOC_CPUS = Integer(ENV.fetch("RANGE_SOC_CPUS", (Etc.nprocessors >= 8 ? 4 : 2).to_s))
 SHUFFLE  = ENV["RANGE_SHUFFLE"]&.downcase   # nil = profile default (on)
+# Access control (Keycloak IdP/SSO + Vault secrets), OPT-IN and default OFF. Both run as
+# containers inside the SOC VM's fixed RAM, so host RAM is unchanged; at lite the SOC's free
+# memory drops from ~2.2 to ~1.1 GB (measured: Keycloak ~600 MiB, Vault ~40-90 MiB).
+# See docs/12-access-control.md.
+ACCESS_CONTROL = case ENV["RANGE_ACCESS_CONTROL"]&.downcase
+                 when "on"  then true
+                 when "off", nil, "" then false
+                 else abort "RANGE_ACCESS_CONTROL must be on or off (got '#{ENV['RANGE_ACCESS_CONTROL']}')"
+                 end
 
 # Workstation 17.0.0 supports virtual hardware version <= 20.
 # bento boxes ship with version 21 (WS 17.5+), so vmrun start fails ("operation was canceled").
@@ -81,7 +90,7 @@ ENROLL_PW_FILE = File.expand_path("../soc/secrets/wazuh_enroll_password", __dir_
 WIN_AGENT_MSI = File.expand_path("../../_cache/downloads/wazuh-agent-#{WAZUH_AGENT_VERSION}-1.msi", __dir__)
 
 # One line per vagrant command so the profile in use is always visible (and in logs).
-$stderr.puts "[range] profile=#{PROFILE} soc=#{SOC_MEM}MB/#{SOC_CPUS}vCPU kali=#{P[:kali]}MB target=#{P[:target]}MB win=#{P[:win]}MB shuffle=#{SHUFFLE || 'default'} gui=#{GUI ? 'on' : 'off'} pin_boxver=#{PIN_BOXVER ? 'on' : 'off'}"
+$stderr.puts "[range] profile=#{PROFILE} soc=#{SOC_MEM}MB/#{SOC_CPUS}vCPU kali=#{P[:kali]}MB target=#{P[:target]}MB win=#{P[:win]}MB shuffle=#{SHUFFLE || 'default'} access_control=#{ACCESS_CONTROL ? 'on' : 'off'} gui=#{GUI ? 'on' : 'off'} pin_boxver=#{PIN_BOXVER ? 'on' : 'off'}"
 
 # Student lab files (v2): scripts/lab/<dir> is copied to /home/vagrant/lab in the VM on every
 # 'vagrant up' / 'vagrant provision', and its README.txt is put on the desktop.
@@ -230,7 +239,7 @@ Vagrant.configure("2") do |config|
           a.pip_args          = "ansible-core==2.17.14"
           a.compatibility_mode = "2.0"
           # lab_ip follows RANGE_LAB_NET on each laptop; range_profile selects ansible/vars/profile-*.yml
-          ev = { lab_ip: m[:ip], range_profile: PROFILE }
+          ev = { lab_ip: m[:ip], range_profile: PROFILE, range_access_control: ACCESS_CONTROL }
           ev[:shuffle_enabled] = (SHUFFLE == "on") unless SHUFFLE.nil?
           a.extra_vars = ev
         end

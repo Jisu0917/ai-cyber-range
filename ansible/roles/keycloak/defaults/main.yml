@@ -1,0 +1,11 @@
+---
+# Keycloak (IdP / OIDC SSO, opt-in). Only runs when range_access_control is true (gated in
+# soc.yml). See docs/12-access-control.md.
+keycloak_version: "26.0.7"
+keycloak_dir: /opt/range/keycloak
+keycloak_port: 8080
+# uid the keycloak image runs as; it must be able to read the bind-mounted realm import.
+keycloak_uid: 1000
+# Profile vars override these (profile-lite.yml is smaller). Defaults match standard.
+keycloak_heap: 512m
+keycloak_mem: 1024m
