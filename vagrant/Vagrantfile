@@ -184,6 +184,19 @@ Vagrant.configure("2") do |config|
           node.vm.provision "wazuh-agent", type: "shell",
             inline: "echo '[agent] soc/secrets/wazuh_enroll_password not found: run vagrant provision soc first' >&2; exit 1"
         end
+
+        # SOAR malware demo: FIM dropzone monitoring + the remove-threat Active Response script.
+        # No shared folder on targets, so the AR script is uploaded first. It MUST land on the
+        # agent as active-response/bin/range-remove-threat (no .sh): execd runs the command name,
+        # not the ar.conf <executable> column (see setup-soar-malware-agent.sh).
+        node.vm.provision "soar-malware-ar", type: "file", run: "always",
+          source: "../scripts/guest/active-response/range-remove-threat.sh",
+          destination: "/tmp/range-remove-threat"
+        node.vm.provision "soar-clamscan-ar", type: "file", run: "always",
+          source: "../scripts/guest/active-response/range-clamscan.sh",
+          destination: "/tmp/range-clamscan"
+        node.vm.provision "soar-malware", type: "shell", run: "always",
+          path: "../scripts/guest/setup-soar-malware-agent.sh"
       end
 
       if m[:role] == :win_target
