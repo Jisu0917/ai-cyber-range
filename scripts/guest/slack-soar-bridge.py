@@ -229,7 +229,10 @@ def main() -> None:
     if cmd == "once":
         poll_once(channel, st)
         return
-    interval = int(sys.argv[2]) if len(sys.argv) > 2 else 10
+    # 04-slack-bridge.sh always forwards a second arg ("${2:-}"), so argv[2] may be an empty
+    # string when no interval was given -> int("") used to crash the loop on startup. Treat a
+    # missing or blank interval as the default 10s.
+    interval = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].strip() else 10
     log(f"bridge running: channel={channel} interval={interval}s Shuffle={soar.SHUFFLE}")
     while True:
         try:

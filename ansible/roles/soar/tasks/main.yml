@@ -24,6 +24,35 @@
       ansible.builtin.set_fact:
         soar_hook_url: "{{ (soar_import.stdout | from_json).hook_url }}"
 
+    # Throttle: the built-in brute-force rules re-fire per batch of failures during an attack, so
+    # pointing the integration straight at them floods Shuffle (one execution per alert) and
+    # saturates the SOC. Install rules that fire once per incident (ignore window); the
+    # integration is pointed at them (soar_rule_ids = 100200,100201) instead of the built-ins.
+    - name: Install the SOAR throttle rules on the host
+      ansible.builtin.copy:
+        src: soar_throttle.xml
+        dest: "{{ wazuh_dir }}/config/soar_throttle.xml"
+        mode: "0644"
+      register: soar_rulefile
+
+    - name: Check whether the throttle rules are already in the manager
+      ansible.builtin.command: docker compose exec -T wazuh.manager test -f /var/ossec/etc/rules/soar_throttle.xml
+      args:
+        chdir: "{{ wazuh_dir }}"
+      register: soar_rule_present
+      changed_when: false
+      failed_when: false
+
+    # etc/rules is a <rule_dir>, so any .xml dropped there is loaded on the manager's next start.
+    - name: Copy the throttle rules into the manager
+      ansible.builtin.command: >
+        docker compose cp {{ wazuh_dir }}/config/soar_throttle.xml
+        wazuh.manager:/var/ossec/etc/rules/soar_throttle.xml
+      args:
+        chdir: "{{ wazuh_dir }}"
+      when: soar_rulefile.changed or soar_rule_present.rc != 0
+      register: soar_rule_copied
+
     # Wazuh accepts several <ossec_config> sections, so the block is a section of its own.
     # The manager's built-in 'shuffle' integration posts the full alert (all_fields) as JSON.
     # Only the SSH brute-force rules seen in stage 5d (level 10), so one attack opens only a
@@ -51,7 +80,7 @@
       ansible.builtin.command: docker compose up -d --force-recreate wazuh.manager
       args:
         chdir: "{{ wazuh_dir }}"
-      when: soar_integration.changed
+      when: soar_integration.changed or (soar_rule_copied.changed | default(false))
 
     - name: Wait for the Wazuh API after the restart
       ansible.builtin.uri:
@@ -62,7 +91,7 @@
       until: wapi.status in [200, 401]
       retries: 30
       delay: 5
-      when: soar_integration.changed
+      when: soar_integration.changed or (soar_rule_copied.changed | default(false))
 
     - name: SOAR info
       ansible.builtin.debug:
