@@ -56,8 +56,9 @@ SOC_MEM  = Integer(ENV.fetch("RANGE_SOC_MEM", P[:soc].to_s))
 # 4 vCPU needs a host with 8+ threads; on a 4-thread CPU give the SOC 2.
 SOC_CPUS = Integer(ENV.fetch("RANGE_SOC_CPUS", (Etc.nprocessors >= 8 ? 4 : 2).to_s))
 SHUFFLE  = ENV["RANGE_SHUFFLE"]&.downcase   # nil = profile default (on)
-# Access control (Keycloak IdP/SSO + Vault secrets), OPT-IN and default OFF. Adds ~0.7-1 GB to
-# the SOC (Keycloak JVM + Vault); at lite (SOC 6 GB) run it with targets off (SOC+Kali only).
+# Access control (Keycloak IdP/SSO + Vault secrets), OPT-IN and default OFF. Both run as
+# containers inside the SOC VM's fixed RAM, so host RAM is unchanged; at lite the SOC's free
+# memory drops from ~2.2 to ~1.1 GB (measured: Keycloak ~600 MiB, Vault ~40-90 MiB).
 # See docs/12-access-control.md.
 ACCESS_CONTROL = case ENV["RANGE_ACCESS_CONTROL"]&.downcase
                  when "on"  then true
