@@ -71,8 +71,8 @@
 | OpenSearch (Shuffle용) | 3.2.0 | 설치됨 (힙 1g, 제한 2g) | Shuffle v2.3.0 compose 기준 |
 | Shuffle 자동 다운로드 앱 | `frikky/shuffle:app_sdk`, `http_1.4.0`, `email_1.3.0`, `shuffle-tools_1.2.0`, `shuffle-subflow_1.0.0/1.1.0`, `sigma_1.0.0`, `shuffle-ai_1.1.0`, `yara_1.0.0` | Shuffle이 첫 실행 때 자동으로 빌드. 유지함 | `05-18`, `05-23`, TS-020 (버전은 받은 시점에 따라 달라질 수 있음) |
 | tenzir/tenzir | (없음) | `SHUFFLE_SKIP_PIPELINES=true`, `SHUFFLE_PIPELINE_ENABLED=false`로 비활성화, 잔재 삭제 | `05-22`, `05-23`, TS-020 |
-| HashiCorp Vault | 1.17.6 | 접근통제(옵트인, `RANGE_ACCESS_CONTROL=on`). 파일 스토리지, KV v2 `secret/range/*`. BUSL-1.1 | [12-access-control.md](12-access-control.md), 메모리 측정은 실행 후 기록 |
-| Keycloak | 26.0.7 | 접근통제(옵트인). realm `range`, OIDC 클라이언트 wazuh-dashboard/shuffle, 역할 soc-admin/soc-analyst | 〃 |
+| HashiCorp Vault | 1.17.6 | 접근통제(옵트인, `RANGE_ACCESS_CONTROL=on`). 파일 스토리지, KV v2 `secret/range/*`. BUSL-1.1. 설치·검증 완료, lite 실측 37–93 MiB | [12-access-control.md](12-access-control.md) (2026-12-07 실측) |
+| Keycloak | 26.0.7 | 접근통제(옵트인). realm `range`, OIDC 클라이언트 wazuh-dashboard/shuffle, 역할 soc-admin/soc-analyst. 설치·검증 완료(Wazuh SSO 로그인 확인), lite 실측 558–605 MiB | 〃 |
 
 ## 6. 변경 이력
 
@@ -87,4 +87,4 @@
 | 2026-12-04 | 05d | Rocky에 Wazuh agent 4.14.11 설치. 매니저 등록 비밀번호 사용, 타깃 VM의 `/vagrant` 공유 해제. Kali → Rocky SSH 공격 탐지(5712·5551 레벨 10 포함), 검증 7/7. 에이전트 메모리 약 80 MiB |
 | 2026-12-04 | 05d (TS-023) | Kali·타깃 VM의 `.vmx`에서 HGFS 끔(남은 공유 항목 제거). Kali 스크립트는 복사 방식. Kali 점검 6/6, 공격 재탐지 7/7 |
 | 2026-12-04 | 07 | ML API 추가 (FastAPI + RandomForest, 합성 데이터 학습). 실제 Kali 공격 경보를 공격 확률 1.00으로 판정, 검증 9/9. 컨테이너 약 99 MiB |
-| 2026-12-07 | 12 | 접근통제(옵트인) 추가: Keycloak 26.0.7(IdP/SSO) + Vault 1.17.6(시크릿). 기본 off(기존 동작 무변경). lite는 SOC+Kali만 켜고 시연. 메모리 실측은 실행 후 [12-access-control.md](12-access-control.md)에 기록 |
+| 2026-12-07 | 12 | 접근통제(옵트인) 추가: Keycloak 26.0.7(IdP/SSO) + Vault 1.17.6(시크릿). 기본 off(기존 동작 무변경). lite 실측: Keycloak 558–605 MiB, Vault 37–93 MiB, SOC 게스트 여유 약 1.1 GB, 호스트 RAM 변화 없음. Wazuh SSO 검증 완료, Shuffle 2.3.0 SSO는 미지원(저장 안 됨). [12-access-control.md](12-access-control.md) |

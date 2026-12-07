@@ -8,8 +8,10 @@
 ui = true
 disable_mlock = true
 
+# /vault/file: the image's entrypoint chowns this dir to the vault user (the container
+# runs Vault unprivileged), so a fresh named volume mounted here is writable.
 storage "file" {
-  path = "/vault/data"
+  path = "/vault/file"
 }
 
 listener "tcp" {

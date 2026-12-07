@@ -20,7 +20,7 @@ services:
       - "127.0.0.1:{{ vault_port }}:8200"
     volumes:
       - ./config/vault.hcl:/vault/config/vault.hcl:ro
-      - vault_data:/vault/data
+      - vault_data:/vault/file    # entrypoint chowns /vault/file to the vault user
 
 volumes:
   vault_data:

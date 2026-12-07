@@ -55,7 +55,7 @@ AI(머신러닝) 기반 Red/Blue Team 사이버 보안 실습망. 한 대의 Win
 - **v2: lite 는 각 VM 을 GUI(VMware 창)로** 띄운다(가벼운 XFCE + 자동 로그인). standard 는 기존처럼 헤드리스다. `RANGE_GUI=on|off` 로 프로필과 무관하게 강제할 수 있다.
 - GUI 는 VM 당 약 0.3~0.5GB 를 더 쓴다. lite 시나리오 A 의 VM 할당은 v1 8.5GB → **v2 약 10GB**(SOC 6144 / Kali 2048 / 타깃 1280). 16GB 노트북에서는 실습 중 브라우저·게임런처·Docker Desktop 을 꼭 종료한다.
 - lite에서도 Wazuh와 Shuffle을 함께 띄운다(JVM 힙을 줄임). 필요하면 `RANGE_SHUFFLE=off` 로 Shuffle을 끌 수 있다.
-- **접근통제(옵트인):** `RANGE_ACCESS_CONTROL=on` 으로 Keycloak(OIDC SSO) + Vault(시크릿)를 SOC에 추가할 수 있다. **기본 off**(끄면 기존 동작 그대로). Keycloak JVM 때문에 lite에서는 타깃을 끄고 SOC+Kali만 띄워 시연한다. 상세: [docs/12-access-control.md](docs/12-access-control.md).
+- **접근통제(옵트인):** `RANGE_ACCESS_CONTROL=on` 으로 Keycloak(OIDC SSO) + Vault(시크릿)를 SOC에 추가할 수 있다. **기본 off**(끄면 기존 동작 그대로). 두 컨테이너는 SOC VM 안에서 돌아 호스트 RAM은 그대로이고, lite SOC 안 여유가 약 1.1 GB로 줄어든다(실측). 상세: [docs/12-access-control.md](docs/12-access-control.md).
 - CPU가 4스레드면 SOC vCPU를 2로 자동 조정한다.
 - 동시 실행은 항상 **SOC + Kali + 타깃 1대**. 시나리오 A와 B의 타깃을 동시에 켜지 않는다.
 

@@ -14,7 +14,8 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 
-sealed="$(curl -fsS "$VAULT_ADDR/v1/sys/seal-status" 2>/dev/null | jq -r '.sealed // true')"
+# Not '.sealed // true': jq's // also replaces false, so an unsealed Vault would read as sealed.
+sealed="$(curl -fsS "$VAULT_ADDR/v1/sys/seal-status" 2>/dev/null | jq -r 'if .sealed == false then "false" else "true" end')"
 if [ "$sealed" = "true" ]; then
   jq -n --arg k "$(cat "$KEY_FILE")" '{key:$k}' \
     | curl -fsS -X PUT -d @- "$VAULT_ADDR/v1/sys/unseal" >/dev/null

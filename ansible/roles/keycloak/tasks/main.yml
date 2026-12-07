@@ -4,14 +4,21 @@
 # Flow: render compose + realm import -> up -> wait for the realm -> apply OIDC to the Wazuh
 #       dashboard (backend + dashboard config, basic auth kept) -> best-effort Shuffle org SSO.
 
-- name: Keycloak directories (VM-local, root only)
+- name: Keycloak directory (VM-local, root only)
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ keycloak_dir }}"
     state: directory
     mode: "0750"
-  loop:
-    - "{{ keycloak_dir }}"
-    - "{{ keycloak_dir }}/import"
+
+# The container runs Keycloak as uid {{ keycloak_uid }}; it must read the bind-mounted import
+# (root 0600 -> "Failed to run import", crash loop). Owned by that uid, still not world-readable.
+- name: Keycloak realm import directory (readable by the container user only)
+  ansible.builtin.file:
+    path: "{{ keycloak_dir }}/import"
+    state: directory
+    owner: "{{ keycloak_uid }}"
+    group: root
+    mode: "0750"
 
 - name: Render Keycloak docker-compose.yml
   ansible.builtin.template:
@@ -25,6 +32,8 @@
   ansible.builtin.template:
     src: /vagrant/soc/keycloak/realm-range.json.j2
     dest: "{{ keycloak_dir }}/import/range-realm.json"
+    owner: "{{ keycloak_uid }}"
+    group: root
     mode: "0600"
   no_log: true
 
@@ -75,6 +84,15 @@
   failed_when: false
   no_log: true
 
+# Non-fatal by design (basic auth keeps working), but say so instead of failing silently.
+# stderr carries only HTTP codes / securityadmin status lines, never the password.
+- name: Warn if the Wazuh OIDC backend step failed
+  ansible.builtin.debug:
+    msg:
+      - "WARNING: Wazuh indexer OIDC not applied (rc={{ wazuh_oidc.rc }}). Basic login still works."
+      - "{{ wazuh_oidc.stderr | default('') | regex_replace('admin:[^ ]*', 'admin:***') }}"
+  when: wazuh_oidc.rc | default(0) != 0
+
 - name: Enable OIDC in the Wazuh dashboard (keep basic auth as a fallback)
   ansible.builtin.blockinfile:
     path: "{{ wazuh_dir }}/config/wazuh_dashboard/opensearch_dashboards.yml"
@@ -120,20 +138,30 @@
       failed_when: false
       no_log: true
 
+    - name: Warn if Shuffle SSO was not applied (finish in the UI)
+      ansible.builtin.debug:
+        msg:
+          - "WARNING: Shuffle org SSO not applied (rc={{ shuffle_oidc.rc }}). Password login still works."
+          - "{{ shuffle_oidc.stderr | default('') }}"
+          - "Finish in the UI: docs/12-access-control.md (Shuffle section)."
+      when: shuffle_oidc.rc | default(0) != 0
+
 - name: "Write access info (host path: ai-cyber-range/soc/secrets/ACCESS-keycloak.txt)"
   ansible.builtin.copy:
     dest: "{{ range_secrets_dir }}/ACCESS-keycloak.txt"
     content: |
       Keycloak admin : http://{{ lab_ip }}:{{ keycloak_port }}/admin   (realm: master)
         user         : admin
-        password     : soc/secrets/keycloak_admin_password
+        password     : {{ keycloak_admin_password }}
       Realm          : range   ({{ lab_ip }}:{{ keycloak_port }}/realms/range)
-      Demo SSO users (log in at the Wazuh dashboard / Shuffle via "Log in with SSO"):
-        socadmin  (role soc-admin)   password: soc/secrets/keycloak_demo_admin_password
-        analyst   (role soc-analyst) password: soc/secrets/keycloak_demo_analyst_password
+      Demo SSO users (Wazuh dashboard https://{{ lab_ip }} -> "Log in with single sign-on"):
+        socadmin  (soc-admin   -> Wazuh all_access)  password: {{ keycloak_demo_admin_password }}
+        analyst   (soc-analyst -> Wazuh readall)     password: {{ keycloak_demo_analyst_password }}
       OIDC clients   : wazuh-dashboard, shuffle (secrets in Vault: secret/range/oidc_*_client_secret)
-      Note           : Wazuh keeps basic auth (admin) as a fallback. Shuffle SSO may need a last
-                       step in the UI (Admin > SSO) - see docs/12-access-control.md.
+      Note           : Like the other ACCESS-*.txt files, the soc/secrets/<name> files hold the
+                       generated base; the real password is that value + ".Aa9" (shown above).
+                       Wazuh keeps basic auth (admin) as a fallback. Shuffle 2.3.0 (open-source)
+                       does not store org SSO settings - see docs/12-access-control.md.
   no_log: true
 
 - name: Keycloak access info

@@ -15,11 +15,13 @@
     - "{{ vault_dir }}"
     - "{{ vault_dir }}/config"
 
+# World-readable on purpose: the container runs Vault as its unprivileged 'vault' user, which
+# must read this bind-mounted file (0640 root -> "permission denied", crash loop). No secrets here.
 - name: Render Vault config
   ansible.builtin.template:
     src: /vagrant/soc/vault/config.hcl.j2
     dest: "{{ vault_dir }}/config/vault.hcl"
-    mode: "0640"
+    mode: "0644"
 
 - name: Render Vault docker-compose.yml
   ansible.builtin.template:

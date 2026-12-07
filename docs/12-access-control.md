@@ -20,17 +20,20 @@ Vagrantfile이 `RANGE_ACCESS_CONTROL`을 읽어 Ansible 변수 `range_access_con
 
 lite(학생 16GB PC)에서 SOC는 6GB다. 실측(`docs/automation-notes.md` E.6)상 Wazuh+Shuffle 컨테이너가 이미 약 3.07 GiB를 쓰고, SOC 게스트 가용 메모리는 약 2.2 GiB다. Wazuh 인덱서(1.14/1.5 GiB, 76%)와 Shuffle OpenSearch(1.02/1.25 GiB, 81%)가 이미 빠듯하다.
 
-| 컴포넌트 | 런타임 | 대략 메모리(idle) | lite mem_limit | standard mem_limit |
+| 컴포넌트 | 런타임 | 실측 메모리(lite) | lite mem_limit | standard mem_limit |
 |---|---|---|---|---|
-| Vault | Go | ~70 MB | 256m | 256m |
-| Keycloak | JVM(Quarkus) | ~400–600 MB | 640m(heap 384m) | 768m(heap 512m) |
+| Vault | Go | 37–93 MiB | 256m | 256m |
+| Keycloak | JVM(Quarkus) | 558–605 MiB (heap 384m + 비힙 ~220 MiB) | 768m(heap 384m) | 1024m(heap 512m) |
 
-→ Vault는 가볍지만 **Keycloak(JVM)** 이 추가 ~0.7–1 GB를 쓴다. lite의 2.2 GiB 여유로는 **모든 VM을 동시에 켠 채로는 무리**다.
+처음 설계는 lite 640m였지만, 실측에서 Keycloak이 605 MiB(94%)까지 올라가 OOM kill 위험이 있어 768m로 올렸다. mem_limit은 상한일 뿐 미리 잡아두는 양이 아니다.
+
+→ Vault는 가볍고, **Keycloak(JVM)** 이 실측 약 560 MiB를 쓴다(아래 측정값).
+
+**중요: 호스트 RAM은 늘지 않는다.** Keycloak·Vault는 SOC VM **안의** 컨테이너라서, SOC VM에 이미 할당된 6 GB(lite) 안에서 돈다. VM 크기는 바뀌지 않으므로 호스트(16GB 노트북) 사용량은 접근통제를 켜도 그대로다. 줄어드는 것은 **SOC 게스트 안의 여유 메모리**다(lite 실측 약 2.2 GiB → 약 1.25 GB).
 
 **권장 운영:**
 - **standard(24GB+)**: 제약 없이 `RANGE_ACCESS_CONTROL=on`.
-- **lite(16GB)**: 접근통제는 **타깃을 끈 상태(SOC+Kali만)** 로 시연한다. 원래도 lite는 "SOC+Kali+타깃 1대"만 동시에 켜는 운영이므로, SSO/Vault 데모 시에는 타깃 대신 그 몫(1.0–1.3 GB)을 Keycloak에 쓴다. 즉 `vagrant up soc kali`(+필요 시 provision) 로 SOC+Kali만 띄운다.
-- 실제 16GB 노트북 수용 여부는 켠 뒤 `verify-access-control.sh`의 `docker stats` 출력과 호스트 사용량으로 확정한다(측정값을 이 문서 하단에 기록).
+- **lite(16GB)**: on 가능. 평소 lite 운영(SOC+Kali+타깃 1대)을 그대로 쓴다. 다만 SOC 게스트 여유가 약 1.1–1.25 GB로 줄고 Keycloak이 약 600 MiB를 쓰므로, 대시보드를 무겁게 쓰는 시연 중에는 `free -m`/`docker stats`를 지켜본다. 여유가 부족하면 Keycloak 시연 후 `docker compose -f /opt/range/keycloak/docker-compose.yml stop`으로 잠시 내린다(Vault는 계속 켜 둬도 50–90 MiB).
 
 ## 구성 요소
 
@@ -49,18 +52,22 @@ lite(학생 16GB PC)에서 SOC는 6GB다. 실측(`docs/automation-notes.md` E.6)
 - realm **`range`** 를 import JSON으로 선언적 생성:
   - 클라이언트 2개: `wazuh-dashboard`, `shuffle` (OIDC confidential). 시크릿은 Vault가 생성(`secret/range/oidc_*_client_secret`).
   - 역할: `soc-admin`, `soc-analyst` (realm role → `roles` 클레임 매퍼).
-  - 데모 유저: `socadmin`(soc-admin), `analyst`(soc-analyst). 비번은 생성되어 `soc/secrets/keycloak_demo_*`에 저장(응답/커밋 비노출).
-- Keycloak admin: `admin` / `soc/secrets/keycloak_admin_password`.
+  - 데모 유저: `socadmin`(soc-admin), `analyst`(soc-analyst). 비번은 생성되어 `soc/secrets/keycloak_demo_*`에 저장(응답/커밋 비노출). 레포의 다른 비번과 같은 규칙으로, 파일 값 뒤에 `.Aa9`를 붙인 것이 실제 비번이다. 완성된 비번은 `soc/secrets/ACCESS-keycloak.txt`에 있다(git-ignored).
+- Keycloak admin: `admin` / `soc/secrets/ACCESS-keycloak.txt` 참고.
+- 컨테이너 사용자: Vault는 `vault` 사용자, Keycloak은 uid 1000으로 돈다. 그래서 Vault 설정 파일(비밀 없음)은 `0644`, Keycloak realm import(클라이언트 시크릿 포함)는 uid 1000 소유 `0600`으로 둔다. root 전용(`0640`/`0600 root`)이면 두 컨테이너 모두 설정을 못 읽어 재시작을 반복한다(실측).
 
 ### OIDC 연동 흐름
 - **Wazuh 대시보드(OpenSearch Dashboards + opensearch-security):**
-  1. 백엔드: `scripts/guest/wazuh-oidc-apply.sh`가 인덱서 컨테이너 안에서 보안 REST API로 `openid_auth_domain`을 **추가**(기존 `basic_internal_auth_domain` 유지)하고, 역할 매핑을 추가한다(`all_access←soc-admin`, `readall/kibana_user←soc-analyst`). PATCH라 **멱등**(이미 있으면 skip).
+  1. 백엔드: `scripts/guest/wazuh-oidc-apply.sh`가 현재 보안 설정을 REST로 **읽고**(admin은 읽기 가능), `jq`로 `openid_auth_domain`(기존 `basic_internal_auth_domain` 유지)과 역할 매핑(`all_access←soc-admin`, `readall/kibana_user←soc-analyst`, `kibana_user←soc-admin`)을 더한 뒤, **`securityadmin.sh` + admin 인증서**로 해당 타입(`config`, `rolesmapping`)만 올린다. 이미 있으면 skip(**멱등**).
+     - 왜 REST PATCH가 아닌가: opensearch-security는 `securityconfig` 변경과 예약(reserved) 매핑(`all_access`) 변경을 REST에서 **403으로 거부**한다(실측). Wazuh SSO 공식 절차도 `securityadmin.sh`를 쓴다.
+     - wazuh 역할은 보안 인덱스를 첫 부팅 때 한 번만 시드하고 `internal_users.yml`만 마운트하므로, 이후 provision이 이 변경을 덮어쓰지 않는다.
   2. 대시보드: `opensearch_dashboards.yml`에 OIDC 블록을 `blockinfile`로 추가(`auth.type: ["basicauth","openid"]` → **SSO 버튼 + basic 폴백 동시**). 대시보드 재시작으로 적용.
-  - 로그인: `https://{{lab_ip}}` → "Log in with single sign-on" → Keycloak(`socadmin`/`analyst`).
-- **Shuffle:** `scripts/guest/shuffle-oidc-apply.sh`가 Shuffle API로 org SSO(OpenID)를 best-effort 설정한다. Shuffle 릴리스마다 API 모양이 달라서 `failed_when: false`다. **확정되지 않으면 UI에서 마무리**: Shuffle 로그인 → Admin → SSO/OpenID → 아래 값 입력. 클라이언트/역할/유저는 Keycloak에 이미 있으니 org SSO 필드만 채우면 된다.
+  - 로그인: `https://{{lab_ip}}` → "Log in with single sign-on" → Keycloak(`socadmin`/`analyst`). 비번은 `soc/secrets/ACCESS-keycloak.txt`.
+  - 실패해도 provision은 멈추지 않는다(basic 로그인은 그대로). 대신 경고를 출력하고, `verify-access-control.sh`가 FAIL로 잡는다.
+- **Shuffle — 알려진 한계 (Shuffle 2.3.0 오픈소스):** Keycloak에 `shuffle` 클라이언트는 만들어 두지만, **Shuffle이 org SSO 설정을 저장하지 않는다.** `scripts/guest/shuffle-oidc-apply.sh`는 Shuffle UI(Admin → Organization → SSO)가 보내는 것과 **같은 요청**(`POST /api/v1/orgs/<id>`, `sso_config`의 `client_id`/`client_secret`/`openid_authorization`/`openid_token`)을 보낸다. API는 `success: true`를 돌려주고 백엔드 로그도 "Org updated"라고 남기지만, Shuffle OpenSearch의 org 문서에는 SSO 필드가 모두 빈 값으로 남는다(2026-12-07 실측). UI도 같은 호출이라 결과가 같을 것으로 본다. 그래서 스크립트는 저장 후 **다시 읽어 확인**하고, 저장되지 않았으면 성공으로 표시하지 않고 경고만 남긴다. Shuffle 로그인은 기존 admin 비밀번호로 그대로 된다. Shuffle 쪽 SSO가 필요하면 SSO를 지원하는 Shuffle 버전/에디션에서 Admin → SSO에 아래 값을 넣는다.
     - Authorization URL: `http://{{lab_ip}}:8080/realms/range/protocol/openid-connect/auth`
     - Token URL: `http://{{lab_ip}}:8080/realms/range/protocol/openid-connect/token`
-    - Client ID: `shuffle`, Client Secret: `soc/secrets/oidc_shuffle_client_secret`
+    - Client ID: `shuffle`, Client Secret: Vault `secret/range/oidc_shuffle_client_secret`(또는 `soc/secrets/oidc_shuffle_client_secret`를 소문자로)
 
 ## Vault를 쓰는 스크립트 (파일 폴백)
 
@@ -88,11 +95,35 @@ Vault(기동/init/unseal/KV 시드/언실 서비스/포트 바인딩), Keycloak(
 - Wazuh 대시보드는 `basicauth`를 계속 지원하므로(멀티 auth) basic 로그인은 끈 뒤에도 그대로 된다. 대시보드 yml의 OIDC 블록을 완전히 제거하려면 `blockinfile` 마커 구간을 지우고 대시보드를 재시작한다.
 - 비밀 재생성: `soc/secrets/`의 해당 파일을 지우고 provision하면 다시 생성·시드된다(인증서/해시 재생성 주의는 기존 문서 참고).
 
-## 측정값 기록 (실행 후 채움)
+## 실측 검증 기록 (2026-12-07, lite)
 
-| 항목 | lite | standard |
+환경: 호스트 RAM 31.5 GB, VMware Workstation 26.0.1, lite 프로필(SOC 6144 MB/4vCPU), 기존에 설치돼 있던 레인지에 `RANGE_ACCESS_CONTROL=on`을 적용. 검증 중에는 SOC만 켜고, `verify-agents`를 돌릴 때만 Rocky를 잠깐 켰다.
+
+| 항목 | lite 실측 | standard |
 |---|---|---|
-| Vault 메모리(docker stats) | _채움_ | _채움_ |
-| Keycloak 메모리(docker stats) | _채움_ | _채움_ |
-| SOC 게스트 가용(접근통제 on) | _채움_ | _채움_ |
-| 16GB 수용 판정 | _채움_ | — |
+| Vault 메모리(docker stats) | 37–93 MiB / 256m | 미측정 |
+| Keycloak 메모리(docker stats) | 558–605 MiB (heap 384m) | 미측정 (heap 512m, 제한 1024m) |
+| SOC 게스트 가용(`free -m` available) | on: 약 1.1–1.25 GB (off였던 이전 실측: 약 2.2 GiB) | 미측정 |
+| 호스트 RAM 변화 | 없음 (컨테이너는 SOC VM의 고정 6 GB 안에서 돈다) | 없음 |
+| 16GB 수용 판정 | **수용 가능.** 호스트 비용은 그대로이고, SOC 안 여유가 약 1.1 GB로 줄어든다. 무거운 대시보드 시연 때는 여유를 지켜볼 것 | — |
+
+| 검증 | 결과 |
+|---|---|
+| `verify-access-control.sh` | 11/11 PASS |
+| Wazuh SSO 로그인(스크립트로 OIDC 코드 흐름 전체 수행) | `socadmin` → `all_access`, `analyst` → `readall` (읽기 전용), admin basic 로그인 HTTP 200 |
+| on 멱등성 | 연속 provision 2회차 `changed=0`, `failed=0` |
+| off 회귀 | 플래그 off provision `changed=0`, `failed=0` (vault/keycloak 역할 skip) 2회 |
+| 기존 검증 (접근통제 on 상태) | `verify-wazuh` 8/8, `verify-shuffle` 13/13 |
+| `verify-agents` (ready) | 4/5. `range-rocky registered and Active` FAIL은 접근통제와 무관: 이 PC의 Rocky VM 에이전트가 이전 실습망(192.168.79.10)을 바라보도록 설치돼 있었다(TS-008 유형). Rocky에서 192.168.3.10:1514/1515는 열려 있음. Rocky를 이 PC 실습망으로 다시 provision하면 해결 |
+| Shuffle SSO | 미적용 (Shuffle 2.3.0 OSS가 org SSO 설정을 저장하지 않음, 위 "알려진 한계") |
+
+참고: Keycloak 컨테이너가 다시 만들어지는 provision 중에 `The SSH connection was unexpectedly closed by the remote end`로 한 번 중단된 적이 있다. OOM은 없었고(커널 로그·컨테이너 OOMKilled 모두 없음) SOC 부하(load 8–10, Wazuh manager CPU 사용 높음) 속의 일시적 SSH 끊김이었다. 같은 명령을 다시 실행하면 정상 완료된다(이어서 `changed=0`).
+
+검증에서 찾아 고친 버그 (모두 이 PR에 포함):
+1. Vault 설정 파일이 root `0640` → 컨테이너의 `vault` 사용자가 못 읽어 재시작 반복. `0644`로(비밀 없음), 저장 경로를 이미지가 `vault` 소유로 바꿔 주는 `/vault/file`로.
+2. Keycloak realm import가 root `0600` → uid 1000이 못 읽어 "Failed to run import". uid 1000 소유 `0600`으로.
+3. Wazuh OIDC 백엔드 적용이 REST에서 403으로 거부됐는데 HTTP 코드를 안 봐서 "changed"로 거짓 보고. `securityadmin.sh` 방식으로 다시 작성하고 HTTP 코드/결과를 확인.
+4. `ACCESS-keycloak.txt`가 파일만 가리켜 `.Aa9` 접미사가 빠진 비번을 안내. 완성된 비번을 적도록 수정(다른 ACCESS 파일과 같은 방식).
+5. Vault 언실 스크립트가 jq `.sealed // true`로 `false`를 `true`로 읽어 매번 재언실("changed"). 조건식으로 수정 → on 2회차 `changed=0`.
+6. Keycloak lite 메모리 제한 640m가 실사용(605 MiB)에 비해 빠듯 → 768m(standard 1024m).
+7. Shuffle SSO 스크립트의 필드 이름이 UI와 달랐고(`openid_client_id` 등), 저장 여부를 확인하지 않음. UI와 같은 필드로 고치고 다시 읽어 확인하도록.

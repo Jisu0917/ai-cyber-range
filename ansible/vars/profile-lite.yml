@@ -9,7 +9,9 @@ wazuh_mem_dashboard: 768m
 shuffle_opensearch_heap: 512m
 shuffle_mem_opensearch: 1280m
 # Access control (opt-in, RANGE_ACCESS_CONTROL=on). Smaller Keycloak heap for lite. Vault (Go)
-# is tiny. At lite these only run with targets off (SOC+Kali) - see docs/12-access-control.md.
+# is tiny. Both run inside the SOC VM's fixed RAM, so host RAM is unchanged - docs/12.
+# Measured (2026-12-07): Keycloak ~605 MiB with a 384m heap (~220 MiB non-heap), so the cap
+# needs headroom above heap+220; 640m ran at 94% and risked an OOM kill.
 keycloak_heap: 384m
-keycloak_mem: 640m
+keycloak_mem: 768m
 vault_mem: 256m
