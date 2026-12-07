@@ -64,6 +64,22 @@ soar = _load_soar()
 
 # --- secrets -------------------------------------------------------------------------------
 def secret(name: str) -> str:
+    """Read a secret value. When access control is on (VAULT_ADDR + VAULT_TOKEN in the env), read
+    it from Vault (secret/range/<name>); otherwise, or on any Vault error, fall back to the
+    git-ignored file in /vagrant/soc/secrets. The value is never printed."""
+    addr = os.environ.get("VAULT_ADDR")
+    token = os.environ.get("VAULT_TOKEN")
+    if addr and token:
+        try:
+            req = urllib.request.Request(
+                f"{addr.rstrip('/')}/v1/secret/data/range/{name}",
+                headers={"X-Vault-Token": token})
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                val = json.load(resp)["data"]["data"].get("value")
+            if val:
+                return val.strip()
+        except Exception:
+            pass
     with open(f"{SECRETS}/{name}", encoding="utf-8") as f:
         return f.read().strip()
 

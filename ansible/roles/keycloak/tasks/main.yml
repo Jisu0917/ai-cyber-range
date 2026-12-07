@@ -1,0 +1,143 @@
+---
+# Keycloak on Docker (access control opt-in; gated by range_access_control in soc.yml).
+# Runs AFTER vault (uses the OIDC client secrets vault generated) and after wazuh/shuffle are up.
+# Flow: render compose + realm import -> up -> wait for the realm -> apply OIDC to the Wazuh
+#       dashboard (backend + dashboard config, basic auth kept) -> best-effort Shuffle org SSO.
+
+- name: Keycloak directories (VM-local, root only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop:
+    - "{{ keycloak_dir }}"
+    - "{{ keycloak_dir }}/import"
+
+- name: Render Keycloak docker-compose.yml
+  ansible.builtin.template:
+    src: /vagrant/soc/keycloak/docker-compose.yml.j2
+    dest: "{{ keycloak_dir }}/docker-compose.yml"
+    mode: "0600"
+  no_log: true
+
+# Realm import holds the client secrets and demo user passwords -> VM-local, root only, no_log.
+- name: Render the realm import (clients, roles, demo users)
+  ansible.builtin.template:
+    src: /vagrant/soc/keycloak/realm-range.json.j2
+    dest: "{{ keycloak_dir }}/import/range-realm.json"
+    mode: "0600"
+  no_log: true
+
+- name: Check the Keycloak image
+  ansible.builtin.command: docker image inspect quay.io/keycloak/keycloak:{{ keycloak_version }}
+  register: kc_img
+  changed_when: false
+  failed_when: false
+
+- name: Pull the Keycloak image if missing
+  ansible.builtin.command: docker pull quay.io/keycloak/keycloak:{{ keycloak_version }}
+  when: kc_img.rc != 0
+
+- name: Start Keycloak
+  ansible.builtin.command: docker compose up -d
+  args:
+    chdir: "{{ keycloak_dir }}"
+  register: kc_up
+  changed_when: kc_up.stderr is search('Started|Recreated|Created')
+
+# The realm's OIDC discovery doc answering 200 means Keycloak is up AND the realm imported.
+- name: Wait for the range realm
+  ansible.builtin.uri:
+    url: "http://{{ lab_ip }}:{{ keycloak_port }}/realms/range/.well-known/openid-configuration"
+    status_code: [200]
+  register: kc_realm
+  until: kc_realm.status == 200
+  retries: 60
+  delay: 5
+
+# ---- OIDC on the Wazuh dashboard: backend (opensearch-security) then dashboard config ----
+- name: Install the Wazuh OIDC apply helper (VM-local)
+  ansible.builtin.copy:
+    src: /vagrant/scripts/guest/wazuh-oidc-apply.sh
+    dest: "{{ keycloak_dir }}/wazuh-oidc-apply.sh"
+    remote_src: true
+    mode: "0750"
+
+- name: Apply the OIDC authc domain and role mappings to the Wazuh indexer
+  ansible.builtin.command: "{{ keycloak_dir }}/wazuh-oidc-apply.sh"
+  environment:
+    WAZUH_DIR: "{{ wazuh_dir }}"
+    LAB_IP: "{{ lab_ip }}"
+    ADMIN_PW: "{{ wazuh_admin_password }}"
+    CLIENT_ID: wazuh-dashboard
+  register: wazuh_oidc
+  changed_when: "'changed:' in wazuh_oidc.stdout"
+  failed_when: false
+  no_log: true
+
+- name: Enable OIDC in the Wazuh dashboard (keep basic auth as a fallback)
+  ansible.builtin.blockinfile:
+    path: "{{ wazuh_dir }}/config/wazuh_dashboard/opensearch_dashboards.yml"
+    marker: "# {mark} range access control: Keycloak OIDC"
+    block: |
+      opensearch_security.auth.multiple_auth_enabled: true
+      opensearch_security.auth.type: ["basicauth", "openid"]
+      opensearch_security.openid.connect_url: "http://{{ lab_ip }}:{{ keycloak_port }}/realms/range/.well-known/openid-configuration"
+      opensearch_security.openid.client_id: "wazuh-dashboard"
+      opensearch_security.openid.client_secret: "{{ oidc_wazuh_client_secret }}"
+      opensearch_security.openid.base_redirect_url: "https://{{ lab_ip }}"
+      opensearch_security.openid.scope: "openid profile email roles"
+      opensearch_security.openid.verify_hostnames: false
+  register: osd_oidc
+  no_log: true
+
+- name: Restart the Wazuh dashboard to load OIDC
+  ansible.builtin.command: docker compose restart wazuh.dashboard
+  args:
+    chdir: "{{ wazuh_dir }}"
+  when: osd_oidc.changed
+
+# ---- OIDC on Shuffle (best-effort via the API; finish in the UI if the shape differs) ----
+- name: Shuffle OIDC (only when Shuffle is enabled)
+  when: shuffle_enabled | default(true)
+  block:
+    - name: Install the Shuffle OIDC apply helper (VM-local)
+      ansible.builtin.copy:
+        src: /vagrant/scripts/guest/shuffle-oidc-apply.sh
+        dest: "{{ keycloak_dir }}/shuffle-oidc-apply.sh"
+        remote_src: true
+        mode: "0750"
+
+    - name: Configure Keycloak SSO on the Shuffle org
+      ansible.builtin.command: "{{ keycloak_dir }}/shuffle-oidc-apply.sh"
+      environment:
+        LAB_IP: "{{ lab_ip }}"
+        SHUFFLE_ADMIN_PW: "{{ shuffle_admin_password }}"
+        CLIENT_ID: shuffle
+        CLIENT_SECRET: "{{ oidc_shuffle_client_secret }}"
+      register: shuffle_oidc
+      changed_when: "'changed:' in shuffle_oidc.stdout"
+      failed_when: false
+      no_log: true
+
+- name: "Write access info (host path: ai-cyber-range/soc/secrets/ACCESS-keycloak.txt)"
+  ansible.builtin.copy:
+    dest: "{{ range_secrets_dir }}/ACCESS-keycloak.txt"
+    content: |
+      Keycloak admin : http://{{ lab_ip }}:{{ keycloak_port }}/admin   (realm: master)
+        user         : admin
+        password     : soc/secrets/keycloak_admin_password
+      Realm          : range   ({{ lab_ip }}:{{ keycloak_port }}/realms/range)
+      Demo SSO users (log in at the Wazuh dashboard / Shuffle via "Log in with SSO"):
+        socadmin  (role soc-admin)   password: soc/secrets/keycloak_demo_admin_password
+        analyst   (role soc-analyst) password: soc/secrets/keycloak_demo_analyst_password
+      OIDC clients   : wazuh-dashboard, shuffle (secrets in Vault: secret/range/oidc_*_client_secret)
+      Note           : Wazuh keeps basic auth (admin) as a fallback. Shuffle SSO may need a last
+                       step in the UI (Admin > SSO) - see docs/12-access-control.md.
+  no_log: true
+
+- name: Keycloak access info
+  ansible.builtin.debug:
+    msg:
+      - "Keycloak : http://{{ lab_ip }}:{{ keycloak_port }}  (admin/creds: ai-cyber-range/soc/secrets/ACCESS-keycloak.txt)"
+      - "Realm    : range  clients=wazuh-dashboard,shuffle  roles=soc-admin,soc-analyst"

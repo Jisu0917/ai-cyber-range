@@ -8,3 +8,8 @@ wazuh_mem_manager: 768m
 wazuh_mem_dashboard: 768m
 shuffle_opensearch_heap: 512m
 shuffle_mem_opensearch: 1280m
+# Access control (opt-in, RANGE_ACCESS_CONTROL=on). Smaller Keycloak heap for lite. Vault (Go)
+# is tiny. At lite these only run with targets off (SOC+Kali) - see docs/12-access-control.md.
+keycloak_heap: 384m
+keycloak_mem: 640m
+vault_mem: 256m

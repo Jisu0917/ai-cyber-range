@@ -55,6 +55,7 @@ AI(머신러닝) 기반 Red/Blue Team 사이버 보안 실습망. 한 대의 Win
 - **v2: lite 는 각 VM 을 GUI(VMware 창)로** 띄운다(가벼운 XFCE + 자동 로그인). standard 는 기존처럼 헤드리스다. `RANGE_GUI=on|off` 로 프로필과 무관하게 강제할 수 있다.
 - GUI 는 VM 당 약 0.3~0.5GB 를 더 쓴다. lite 시나리오 A 의 VM 할당은 v1 8.5GB → **v2 약 10GB**(SOC 6144 / Kali 2048 / 타깃 1280). 16GB 노트북에서는 실습 중 브라우저·게임런처·Docker Desktop 을 꼭 종료한다.
 - lite에서도 Wazuh와 Shuffle을 함께 띄운다(JVM 힙을 줄임). 필요하면 `RANGE_SHUFFLE=off` 로 Shuffle을 끌 수 있다.
+- **접근통제(옵트인):** `RANGE_ACCESS_CONTROL=on` 으로 Keycloak(OIDC SSO) + Vault(시크릿)를 SOC에 추가할 수 있다. **기본 off**(끄면 기존 동작 그대로). Keycloak JVM 때문에 lite에서는 타깃을 끄고 SOC+Kali만 띄워 시연한다. 상세: [docs/12-access-control.md](docs/12-access-control.md).
 - CPU가 4스레드면 SOC vCPU를 2로 자동 조정한다.
 - 동시 실행은 항상 **SOC + Kali + 타깃 1대**. 시나리오 A와 B의 타깃을 동시에 켜지 않는다.
 
@@ -177,9 +178,9 @@ Windows box(`range/win2008r2`)는 **배포 라이선스 때문에 공개 다운�
 ```
 scripts/        원클릭 스크립트 (prepare.ps1, setup.ps1), 공통 함수, 게스트 스크립트(guest/)
 vagrant/        Vagrantfile (VM 5대 정의: soc/kali/rocky/ubuntu/win)
-ansible/        SOC 프로비저닝 (wazuh, shuffle, ml_api, soar 역할 + lite/standard 프로필 변수)
+ansible/        SOC 프로비저닝 (wazuh, shuffle, ml_api, soar + 옵트인 vault, keycloak 역할 + lite/standard 프로필 변수)
 ml/             ML API (FastAPI): 특징 추출, 모델 학습, 보고서
-soc/            Wazuh·Shuffle 설정 템플릿 (secrets 제외)
+soc/            Wazuh·Shuffle·Vault·Keycloak 설정 템플릿 (secrets 제외)
 packer/         Windows 2008 R2 box 빌드 (packer)
 docs/           단계별 구축 문서 + 트러블슈팅 기록(automation-notes.md)
 ```
@@ -200,6 +201,7 @@ docs/           단계별 구축 문서 + 트러블슈팅 기록(automation-note
 | [docs/08-soar.md](docs/08-soar.md) | SOAR 연동 (탐지→분석→승인→차단) |
 | [docs/09-v2-changes.md](docs/09-v2-changes.md) | **v2 변경점 (GUI, 수동 실행, Ollama)** |
 | [docs/10-v2-test-checklist.md](docs/10-v2-test-checklist.md) | **v2 부팅·동작 테스트 체크리스트 (16GB)** |
+| [docs/12-access-control.md](docs/12-access-control.md) | **접근통제 (Keycloak IdP/SSO + Vault 시크릿, 옵트인)** |
 | [docs/automation-notes.md](docs/automation-notes.md) | 전체 단계 요약 + 트러블슈팅(TS-xxx) 기록 |
 
 ---

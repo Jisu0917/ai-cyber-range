@@ -7,3 +7,7 @@ wazuh_mem_manager: 1g
 wazuh_mem_dashboard: 1g
 shuffle_opensearch_heap: 1g
 shuffle_mem_opensearch: 2g      # TS-017
+# Access control (opt-in, RANGE_ACCESS_CONTROL=on): Keycloak IdP + Vault. See docs/12.
+keycloak_heap: 512m
+keycloak_mem: 768m
+vault_mem: 256m

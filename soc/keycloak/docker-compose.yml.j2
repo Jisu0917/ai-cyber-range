@@ -1,0 +1,31 @@
+# Managed by ansible (ai-cyber-range). Keycloak {{ keycloak_version }} (IdP / OIDC SSO).
+# Only started when RANGE_ACCESS_CONTROL=on (soc.yml gates the keycloak role).
+#   - start-dev: HTTP enabled, embedded H2 (file) in a named volume - no separate DB container
+#     (SOC RAM budget). Fine for an isolated teaching range; not a production configuration.
+#   - realm "range" is imported once from ./import (clients, roles, demo users).
+#   - published port bound to the lab IP and loopback only (range convention), HTTP.
+#   - JVM heap pinned to the profile value; mem_limit for the SOC RAM budget.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:{{ keycloak_version }}
+    hostname: keycloak
+    restart: always
+    mem_limit: {{ keycloak_mem }}
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      - KC_BOOTSTRAP_ADMIN_USERNAME=admin
+      - KC_BOOTSTRAP_ADMIN_PASSWORD={{ keycloak_admin_password }}
+      - KC_HTTP_ENABLED=true
+      - KC_HOSTNAME_STRICT=false
+      - KC_HEALTH_ENABLED=true
+      - JAVA_OPTS_APPEND=-Xms{{ keycloak_heap }} -Xmx{{ keycloak_heap }}
+      - TZ={{ range_timezone }}
+    ports:
+      - "{{ lab_ip }}:{{ keycloak_port }}:8080"
+      - "127.0.0.1:{{ keycloak_port }}:8080"
+    volumes:
+      - ./import:/opt/keycloak/data/import:ro
+      - keycloak_data:/opt/keycloak/data
+
+volumes:
+  keycloak_data:
