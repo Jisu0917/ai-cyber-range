@@ -86,7 +86,7 @@ try {
             # 다른 시나리오의 타깃 정리는 best-effort: 이 데모에 꼭 필요한 게 아니므로, halt 가
             # 일시적 vmx 락(EACCES) 등으로 실패해도 빠른 시작 전체를 중단시키지 않는다.
             $other = if ($target -eq 'rocky') { 'win' } else { 'rocky' }
-            if ((Get-VmState $other) -in @('running', 'saved')) {
+            if ((Get-VmState $other) -in @('running', 'suspended', 'saved')) {
                 Write-Warn2 "$other 는 이 데모에 불필요 → halt 시도"
                 try { Invoke-Native 'vagrant' @('halt', $other) }
                 catch {
@@ -102,11 +102,13 @@ try {
                 $st = Get-VmState $m
                 if ($st -eq 'running') { Write-Ok "$m 이미 실행 중 → 건너뜀"; continue }
                 if ($st -eq 'not_created') { Write-Warn2 "$m 미생성 → 최초 전체 설치 필요(.\scripts\setup.ps1). 지금은 생성/프로비전됩니다." }
-                if ($st -eq 'saved') {
-                    Invoke-Native 'vagrant' @('resume', $m)   # 저장상태면 resume 가 cold up 보다 항상 빠름
+                if ($st -in @('suspended', 'saved')) {
+                    # vmware_desktop 은 일시정지를 :suspended 로 보고한다(*.vmss 존재). resume 가 cold up 보다 빠르고,
+                    # 무엇보다 여기서 'vagrant up' 을 부르면 DiscardSuspendedState 로 스냅샷이 폐기되어 cold 부팅된다.
+                    Invoke-Native 'vagrant' @('resume', $m)
                 }
                 else {
-                    if ($Resume) { Write-Warn2 "$m 저장상태 없음 → provision 없이 cold start 로 대체" }
+                    if ($Resume) { Write-Warn2 "$m 일시정지 상태 아님 → provision 없이 cold start 로 대체" }
                     Invoke-Native 'vagrant' @('up', $m)   # --provision 없음: ansible 재실행 생략, run:always 만 수행
                 }
             }
