@@ -83,8 +83,18 @@ try {
             if (-not $net) { throw 'VMnet1(host-only) 을 찾을 수 없습니다.' }
             if (-not (Get-Service VagrantVMware -ErrorAction SilentlyContinue)) { throw 'vagrant-vmware-utility 가 없습니다 → prepare.ps1 을 먼저 실행하세요.' }
             # 다른 시나리오의 타깃이 켜져/저장돼 있으면 정리한다 (동시 실행은 SOC + 타깃 1대).
+            # 다른 시나리오의 타깃 정리는 best-effort: 이 데모에 꼭 필요한 게 아니므로, halt 가
+            # 일시적 vmx 락(EACCES) 등으로 실패해도 빠른 시작 전체를 중단시키지 않는다.
             $other = if ($target -eq 'rocky') { 'win' } else { 'rocky' }
-            if ((Get-VmState $other) -in @('running', 'saved')) { Write-Warn2 "$other 정리(halt)"; Invoke-Native 'vagrant' @('halt', $other) }
+            if ((Get-VmState $other) -in @('running', 'saved')) {
+                Write-Warn2 "$other 는 이 데모에 불필요 → halt 시도"
+                try { Invoke-Native 'vagrant' @('halt', $other) }
+                catch {
+                    Start-Sleep -Seconds 3
+                    try { Invoke-Native 'vagrant' @('halt', $other, '-f') }
+                    catch { Write-Warn2 "$other halt 실패(무시하고 계속 진행): $($_.Exception.Message)" }
+                }
+            }
         }
 
         Invoke-Timed "$modeName : $($machines -join ', ')" {
