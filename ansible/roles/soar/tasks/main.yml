@@ -87,6 +87,18 @@
         path: "{{ range_secrets_dir }}/virustotal_api_key"
       register: vt_key_file
 
+    # One always-printed status line, so the log is unambiguous whether or not the key is present
+    # (a conditional "skipped" debug still prints its task header when skipped, which reads as if
+    # the stage was skipped even when the key was found).
+    - name: VirusTotal key status
+      ansible.builtin.debug:
+        msg: >-
+          {{
+          'VirusTotal API key found -> malware (VirusTotal) SOAR will be configured.'
+          if vt_key_file.stat.exists else
+          'VirusTotal API key NOT found at ' ~ range_secrets_dir ~ '/virustotal_api_key; malware (VirusTotal) workflow skipped (lab still comes up). Add the key and re-run: vagrant provision soc'
+          }}
+
     - name: SOAR malware setup
       when: vt_key_file.stat.exists
       block:
@@ -216,8 +228,3 @@
         - name: SOAR malware info
           ansible.builtin.debug:
             msg: "malware workflow imported (rule 100210 -> VirusTotal). approve: sudo python3 /vagrant/scripts/guest/shuffle-malware.py pending"
-
-    - name: SOAR malware skipped (no VirusTotal API key)
-      ansible.builtin.debug:
-        msg: "No {{ range_secrets_dir }}/virustotal_api_key -> malware (VirusTotal) workflow skipped. Add the key and re-run 'vagrant provision soc'."
-      when: not vt_key_file.stat.exists
