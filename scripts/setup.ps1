@@ -6,14 +6,25 @@
   prepare 없이 실행해도 동작은 하지만, 다운로드 때문에 1시간 이상 걸릴 수 있다.
   시나리오 A = Linux 타깃(Rocky), 시나리오 B = Windows Server 2008 R2 타깃.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1                       # 프로필 자동, 시나리오 A
+  powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1                       # 전체 설치/프로비전 (최초 1회, 느림)
   powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Profile lite -Scenario B
+  powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Suspend             # 데모용 일시정지 (RAM 저장)
+  powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Resume              # 데모 시작 (복원, 가장 빠름)
+  powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Start               # 빠른 시작 (provision 생략)
   powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Stop                 # 실습 종료 (전부 정상 종료)
+
+  [빠른 데모 흐름] 최초 1회 전체 설치 → 이후 -Suspend 로 정지 → 데모 때 -Resume (내장 SSD면 보통 1~2분).
+  -Resume/-Start 는 재프로비저닝을 하지 않습니다(컨테이너 restart 정책으로 스택 자동 복구). 설정을
+  바꿔 다시 적용하려면 인자 없이 전체 설치를 한 번 돌리세요. 기본으로 SOC+타깃만 켭니다(-WithKali 로 Kali 포함).
 #>
 param(
     [ValidateSet('auto', 'lite', 'standard')][string]$Profile = 'auto',
     [ValidateSet('A', 'B')][string]$Scenario = 'A',
     [string]$VmDir,
+    [switch]$Start,
+    [switch]$Resume,
+    [switch]$Suspend,
+    [switch]$WithKali,
     [switch]$Stop
 )
 $ErrorActionPreference = 'Stop'
@@ -35,9 +46,76 @@ Push-Location $vagrantDir
 try {
     Ensure-VagrantOnPath   # 새 창에서 vagrant 가 PATH 에 없으면 자동 탐지해 추가 (없으면 안내 후 중단)
 
+    # VM 상태를 안정적으로 읽는다. 'vagrant status' 의 사람용 출력은 "not running" 처럼 'running' 을
+    # 부분 포함해 오판하기 쉬우므로, machine-readable 로 정확한 토큰(running|saved|poweroff|not_created)만 본다.
+    function Get-VmState([string]$m) {
+        $out = & vagrant status $m --machine-readable 2>$null
+        $stateLine = $out | Where-Object { $_ -match ',state,' } | Select-Object -First 1
+        if ($stateLine) { return (($stateLine -split ',')[3]).Trim() }
+        return 'unknown'
+    }
+
     if ($Stop) {
         Invoke-Timed '실습 종료 (모든 VM 정상 종료)' { Invoke-Native 'vagrant' @('halt') }
         Show-StepTimes; return
+    }
+
+    if ($Suspend) {
+        # 데모용 빠른 정지: halt(정상 종료) 대신 RAM 상태를 디스크에 저장한다. 다음에 -Resume 하면
+        # OS 부팅·컨테이너 기동·OpenSearch 워밍업을 전부 건너뛰고 메모리 스냅샷을 복원한다.
+        Invoke-Timed '실습 일시정지 (RAM 상태 저장)' { Invoke-Native 'vagrant' @('suspend') }
+        Show-StepTimes
+        Write-Host ""
+        Write-Host "일시정지 완료. 데모 시작: .\scripts\setup.ps1 -Resume" -ForegroundColor Green
+        Write-Host "  (호스트를 재부팅하면 저장상태가 무효가 될 수 있습니다 → 그때는 -Start)" -ForegroundColor DarkYellow
+        return
+    }
+
+    if ($Resume -or $Start) {
+        # 빠른 시작: 재프로비저닝(ansible 전체 재실행)을 하지 않는다. 컨테이너 재시작 정책
+        # (wazuh=always, shuffle/ml=unless-stopped)으로 스택이 자동 복구되므로, 이미 1회 설치된
+        # 랩이라면 이 경로로 수 분 안에(또는 resume 로 1~2분) 데모 준비가 끝난다.
+        $modeName = if ($Resume) { '복원(Resume)' } else { '빠른 시작(Start, provision 생략)' }
+        $machines = @('soc', $target)
+        if ($WithKali) { $machines += 'kali' }
+
+        Invoke-Timed '사전 점검 (빠른 시작)' {
+            if (-not $net) { throw 'VMnet1(host-only) 을 찾을 수 없습니다.' }
+            if (-not (Get-Service VagrantVMware -ErrorAction SilentlyContinue)) { throw 'vagrant-vmware-utility 가 없습니다 → prepare.ps1 을 먼저 실행하세요.' }
+            # 다른 시나리오의 타깃이 켜져/저장돼 있으면 정리한다 (동시 실행은 SOC + 타깃 1대).
+            $other = if ($target -eq 'rocky') { 'win' } else { 'rocky' }
+            if ((Get-VmState $other) -in @('running', 'saved')) { Write-Warn2 "$other 정리(halt)"; Invoke-Native 'vagrant' @('halt', $other) }
+        }
+
+        Invoke-Timed "$modeName : $($machines -join ', ')" {
+            foreach ($m in $machines) {
+                $st = Get-VmState $m
+                if ($st -eq 'running') { Write-Ok "$m 이미 실행 중 → 건너뜀"; continue }
+                if ($st -eq 'not_created') { Write-Warn2 "$m 미생성 → 최초 전체 설치 필요(.\scripts\setup.ps1). 지금은 생성/프로비전됩니다." }
+                if ($st -eq 'saved') {
+                    Invoke-Native 'vagrant' @('resume', $m)   # 저장상태면 resume 가 cold up 보다 항상 빠름
+                }
+                else {
+                    if ($Resume) { Write-Warn2 "$m 저장상태 없음 → provision 없이 cold start 로 대체" }
+                    Invoke-Native 'vagrant' @('up', $m)   # --provision 없음: ansible 재실행 생략, run:always 만 수행
+                }
+            }
+        }
+
+        Invoke-Timed '스택 복구 대기 (Wazuh API + Shuffle)' {
+            # 재프로비전을 안 하므로, 스택이 실제로 떴는지만 확인한다 (resume 면 즉시 통과).
+            $ready = 'for i in $(seq 1 30); do curl -sk -o /dev/null -w ''%{http_code}'' https://' + $net + '.10:55000/ 2>/dev/null | grep -qE ''^(200|401)$'' && { echo WAZUH_API_READY; break; }; sleep 4; done; printf ''shuffle_health=''; curl -s -o /dev/null -w ''%{http_code}\n'' http://' + $net + '.10:5001/api/v1/_ah/health 2>/dev/null || echo NA'
+            & vagrant ssh soc -c $ready 2>&1 | ForEach-Object { Write-Host "  $_"; Add-Content $script:RangeLog "$_" }
+        }
+
+        Show-StepTimes
+        Write-Host ""
+        Write-Host "준비 완료 ($modeName, 시나리오 $Scenario)" -ForegroundColor Green
+        Write-Host "  Wazuh 대시보드 : https://$net.10        (계정: soc\secrets\ACCESS-wazuh.txt)"
+        Write-Host "  Shuffle        : https://$net.10:3443   (계정: soc\secrets\ACCESS-shuffle.txt)"
+        Write-Host "  데모 끝나면    : .\scripts\setup.ps1 -Suspend   (다음에 -Resume 으로 빠르게)"
+        Write-Host "  설정 변경 적용 : .\scripts\setup.ps1            (전체 provision, 최초/변경 시에만)"
+        return
     }
 
     Invoke-Timed '1. 사전 점검' {
