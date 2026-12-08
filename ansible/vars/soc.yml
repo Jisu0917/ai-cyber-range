@@ -8,9 +8,14 @@ wazuh_dir: /opt/range/wazuh
 shuffle_dir: /opt/range/shuffle
 
 # OpenSearch (Wazuh indexer, Shuffle) requirement; swappiness keeps the JVM heaps out of swap.
+# ip_nonlocal_bind: the containers publish their ports on lab_ip (e.g. 192.168.79.10), but on boot
+# Docker starts them before the host-only NIC has that address (Vagrant configures it after boot),
+# so the port binds failed with "cannot assign requested address" and half the stack stayed down.
+# Allowing binds to a not-yet-assigned address removes that boot race.
 range_sysctl:
   vm.max_map_count: 262144
   vm.swappiness: 1
+  net.ipv4.ip_nonlocal_bind: 1
 
 range_base_packages:
   - chrony

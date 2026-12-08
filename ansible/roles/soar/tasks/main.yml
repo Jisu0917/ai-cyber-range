@@ -67,3 +67,164 @@
     - name: SOAR info
       ansible.builtin.debug:
         msg: "workflow={{ (soar_import.stdout | from_json).workflow_id }} rules={{ soar_rule_ids }} (approve: sudo python3 /vagrant/scripts/guest/shuffle-soar.py pending)"
+
+# ---------------------------------------------------------------------------------------------
+# Stage 8b: malware dropzone -> VirusTotal triage -> human approval -> remove-threat AR.
+# A NEW file in the agent's dropzone (/home/vagrant/Desktop/Shared) raises FIM rule 100210
+# (files/soar_malware.xml). The Wazuh -> Shuffle integration opens the malware workflow
+# (scripts/guest/shuffle-malware.py): a VirusTotal hash lookup, then an approval. On approval the
+# SOC host triggers the range-remove-threat Active Response over the Wazuh API to delete the file
+# (host-side, not a post-approval Shuffle node - see the WF_VERSION note in shuffle-malware.py).
+# Needs a VirusTotal API key at {{ range_secrets_dir }}/virustotal_api_key (git-ignored, operator
+# supplied); the whole stage is skipped when it is absent so the lab still comes up without one.
+# The agent side (FIM config + the range-remove-threat AR binary) is provisioned on the target by
+# scripts/guest/setup-soar-malware-agent.sh (Vagrantfile :target block).
+- name: SOAR malware (VirusTotal) - needs Shuffle + a VirusTotal API key
+  when: shuffle_enabled | default(true)
+  block:
+    - name: Check for a VirusTotal API key
+      ansible.builtin.stat:
+        path: "{{ range_secrets_dir }}/virustotal_api_key"
+      register: vt_key_file
+
+    # One always-printed status line, so the log is unambiguous whether or not the key is present
+    # (a conditional "skipped" debug still prints its task header when skipped, which reads as if
+    # the stage was skipped even when the key was found).
+    - name: VirusTotal key status
+      ansible.builtin.debug:
+        msg: >-
+          {{
+          'VirusTotal API key found -> malware (VirusTotal) SOAR will be configured.'
+          if vt_key_file.stat.exists else
+          'VirusTotal API key NOT found at ' ~ range_secrets_dir ~ '/virustotal_api_key; malware (VirusTotal) workflow skipped (lab still comes up). Add the key and re-run: vagrant provision soc'
+          }}
+
+    - name: SOAR malware setup
+      when: vt_key_file.stat.exists
+      block:
+        - name: Install the SOAR malware rule on the host
+          ansible.builtin.copy:
+            src: soar_malware.xml
+            dest: "{{ wazuh_dir }}/config/soar_malware.xml"
+            mode: "0644"
+          register: soar_mal_rulefile
+
+        - name: Check whether the malware rule is already in the manager
+          ansible.builtin.command: docker compose exec -T wazuh.manager test -f /var/ossec/etc/rules/soar_malware.xml
+          args:
+            chdir: "{{ wazuh_dir }}"
+          register: soar_mal_rule_present
+          changed_when: false
+          failed_when: false
+
+        - name: Copy the malware rule into the manager
+          ansible.builtin.command: >
+            docker compose cp {{ wazuh_dir }}/config/soar_malware.xml
+            wazuh.manager:/var/ossec/etc/rules/soar_malware.xml
+          args:
+            chdir: "{{ wazuh_dir }}"
+          when: soar_mal_rulefile.changed or soar_mal_rule_present.rc != 0
+          register: soar_mal_rule_copied
+
+        - name: Install the ClamAV decoders on the host
+          ansible.builtin.copy:
+            src: soar_malware_decoders.xml
+            dest: "{{ wazuh_dir }}/config/soar_malware_decoders.xml"
+            mode: "0644"
+          register: soar_mal_decfile
+
+        - name: Check whether the ClamAV decoders are already in the manager
+          ansible.builtin.command: docker compose exec -T wazuh.manager test -f /var/ossec/etc/decoders/soar_malware_decoders.xml
+          args:
+            chdir: "{{ wazuh_dir }}"
+          register: soar_mal_dec_present
+          changed_when: false
+          failed_when: false
+
+        - name: Copy the ClamAV decoders into the manager
+          ansible.builtin.command: >
+            docker compose cp {{ wazuh_dir }}/config/soar_malware_decoders.xml
+            wazuh.manager:/var/ossec/etc/decoders/soar_malware_decoders.xml
+          args:
+            chdir: "{{ wazuh_dir }}"
+          when: soar_mal_decfile.changed or soar_mal_dec_present.rc != 0
+          register: soar_mal_dec_copied
+
+        - name: Import the malware-block workflow and start its webhook
+          ansible.builtin.command: python3 /vagrant/scripts/guest/shuffle-malware.py import
+          environment:
+            LAB_IP: "{{ lab_ip }}"
+          register: soar_mal_import
+          changed_when: (soar_mal_import.stdout | from_json).changed
+
+        - name: Malware webhook URL
+          ansible.builtin.set_fact:
+            soar_mal_hook_url: "{{ (soar_mal_import.stdout | from_json).hook_url }}"
+
+        # Things in this section: (1) the range-remove-threat command so the manager writes it into
+        # the agents' ar.conf; (2) an <active-response> that registers the command but points at
+        # rule 100298, which is never generated, so it NEVER auto-fires (removal is driven
+        # host-side after approval); (3) the range-clamscan command; (4) an <active-response> for
+        # range-clamscan on rule 100210 so it DOES auto-fire on each dropzone file (local detection,
+        # logs to rule 100220); (5) the Shuffle integration for rule 100210.
+        # NAMING: <executable> MUST equal the filename deployed under active-response/bin. The
+        # AUTO path (analysisd -> execd ReadExecConfig) disables a command whose bin/<executable>
+        # is absent ("Active response command not present ... Not using it"); the API path runs
+        # bin/<command-name>. We deploy both scripts under their BARE command names and set
+        # <executable> to that same bare name, so both the auto and API paths find the binary.
+        - name: Wazuh malware SOAR - command + active-response + Shuffle integration
+          ansible.builtin.blockinfile:
+            path: "{{ wazuh_dir }}/config/wazuh_cluster/wazuh_manager.conf"
+            marker: "<!-- {mark} range SOAR malware: FIM -> VirusTotal -->"
+            insertafter: EOF
+            block: |
+              <ossec_config>
+                <command>
+                  <name>range-remove-threat</name>
+                  <executable>range-remove-threat</executable>
+                  <timeout_allowed>no</timeout_allowed>
+                </command>
+                <active-response>
+                  <command>range-remove-threat</command>
+                  <location>local</location>
+                  <rules_id>100298</rules_id>
+                </active-response>
+                <command>
+                  <name>range-clamscan</name>
+                  <executable>range-clamscan</executable>
+                  <timeout_allowed>no</timeout_allowed>
+                </command>
+                <active-response>
+                  <command>range-clamscan</command>
+                  <location>local</location>
+                  <rules_id>100210</rules_id>
+                </active-response>
+                <integration>
+                  <name>shuffle</name>
+                  <hook_url>{{ soar_mal_hook_url }}</hook_url>
+                  <rule_id>100210</rule_id>
+                  <alert_format>json</alert_format>
+                </integration>
+              </ossec_config>
+          register: soar_mal_integration
+
+        - name: Recreate the manager to load the malware rule + AR command + integration
+          ansible.builtin.command: docker compose up -d --force-recreate wazuh.manager
+          args:
+            chdir: "{{ wazuh_dir }}"
+          when: soar_mal_integration.changed or (soar_mal_rule_copied.changed | default(false)) or (soar_mal_dec_copied.changed | default(false))
+
+        - name: Wait for the Wazuh API after the restart
+          ansible.builtin.uri:
+            url: "https://{{ lab_ip }}:55000/"
+            validate_certs: false
+            status_code: [200, 401]
+          register: wapi_mal
+          until: wapi_mal.status in [200, 401]
+          retries: 30
+          delay: 5
+          when: soar_mal_integration.changed or (soar_mal_rule_copied.changed | default(false)) or (soar_mal_dec_copied.changed | default(false))
+
+        - name: SOAR malware info
+          ansible.builtin.debug:
+            msg: "malware workflow imported (rule 100210 -> VirusTotal). approve: sudo python3 /vagrant/scripts/guest/shuffle-malware.py pending"
